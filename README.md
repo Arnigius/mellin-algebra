@@ -1,60 +1,62 @@
 # Mellin Moment Algebra for AI & Signal Processing
 
-Алгебраический аппарат на базе преобразования Меллина для точного аналитического вычисления моментов любого порядка ($m_k$) и плотностей вероятности ($W(x)$) для произведений и частных независимых случайных величин.
+[English](README.md) | [Русский](README_RU.md)
 
-## Зачем это нужно для оптимизации ИИ и радиотехники
-* **Без логарифмирования:** сохраняет исходную мультипликативную структуру данных и работает с прямым отношением правдоподобия.
-* **Точное описание тяжелых хвостов:** трехпараметрический базис $(a, b, c)$ захватывает суб-экспоненциальные распределения реальных весов нейросетей ($c \approx 0.35$), недоступные для классических гауссовских ($c=2$) и лапласовских ($c=1$) приближений.
-* **Энергоэффективность и скорость:** замена тяжелого моделирования методом Монте-Карло и перебора на GPU замкнутыми аналитическими формулами через неполные гамма-функции.
-* **Надежность в многослойных каскадах:** однопроходная оценка эксцесса ($m_4/m_2^2$) на дальних хвостах распределений, где численные методы систематически занижают риск редких сбоев.
+An algebraic framework based on the Mellin transform for exact analytical computation of arbitrary-order moments ($m_k$) and probability density functions ( $W(x)$ ) for products and ratios of independent random variables.
+
+## Why It Matters for AI Optimization & Signal Processing
+* **No Logarithmic Transformations:** Preserves the native multiplicative structure of data and operates directly on likelihood ratios.
+* **Accurate Heavy-Tail Modeling:** The three-parameter Generalized Gamma basis $(a, b, c)$ captures sub-exponential distributions of real neural network weights ($c \approx 0.35$), which cannot be modeled by standard Gaussian ($c=2$) or Laplacian ($c=1$) approximations.
+* **Energy Efficiency & Speed:** Replaces computationally expensive Monte Carlo simulations and GPU grid searches with closed-form analytical expressions via incomplete gamma functions.
+* **Reliability in Deep Cascades:** Single-pass estimation of higher-order kurtosis ($m_4/m_2^2$) in extreme distribution tails, where numerical sampling systematically underestimates rare failure risks.
 
 ---
 
-## Математический базис
+## Mathematical Foundation
 
-В основе аппарата лежит трехпараметрическое обобщенное гамма-распределение, из которого настройкой параметров $(a, b, c)$ получаются большинство классических законов (Накагами, Вейбулла, Рэлея, Гамма, $\chi^2$, экспоненциальное):
+The framework is built upon the three-parameter Generalized Gamma distribution, which unifies most classical distributions (Nakagami, Weibull, Rayleigh, Gamma, $\chi^2$, Exponential) via parameters $(a, b, c)$:
 
 $$W(x) = \frac{c \cdot b^{a/c}}{\Gamma(a/c)} x^{a-1} \exp(-b x^c), \qquad m_k = b^{-k/c} \frac{\Gamma\left(\frac{a+k}{c}\right)}{\Gamma\left(\frac{a}{c}\right)}$$
 
-Оптимизация порога квантования $\alpha$ выполняется аналитически без подгоночных коэффициентов через регуляризованные неполные гамма-функции $P(s, x)$ и $Q(s, x)$ (неполные моменты Меллина).
+Optimal quantization clipping thresholds $\alpha$ are derived analytically—without empirical tuning coefficients—using regularized incomplete gamma functions $P(s, x)$ and $Q(s, x)$ (incomplete Mellin moments).
 
 ---
 
-## Экспериментальные результаты и бенчмарки
+## Experimental Benchmarks
 
-### 1. Проверка на реальной предобученной нейросети (`PyTorch ResNet-18`)
-Извлечение реальных весов и активаций слоя `layer3.0.conv1` предобученной сети `ResNet-18` и сжатие их произведения в `INT4` (`real_nn_benchmark.py`). Аппарат автоматически выявил тяжелый хвост реальных весов ($a=3.536, b=42.660, c=0.352$) и нашел непрерывный аналитический порог, превзойдя по точности дискретный перебор по сетке:
+### 1. Validation on a Pretrained Neural Network (`PyTorch ResNet-18`)
+Extracting real weights and activations from layer `layer3.0.conv1` of a pretrained `ResNet-18` model and quantizing their product to `INT4` (`real_nn_benchmark.py`). The framework automatically identifies the heavy tail of real weights ($a=3.536, b=42.660, c=0.352$) and computes a continuous analytical threshold that outperforms discrete grid search in MSE:
 
-| Метод калибровки на реальной `ResNet-18` | Порог отсечения $\alpha$ | Ошибка сжатия (MSE) | Время расчета (мс) |
+| Calibration Method on Real `ResNet-18` | Clipping Threshold $\alpha$ | Quantization MSE | Runtime (ms) |
 | :--- | :---: | :---: | :---: |
-| **Перебор на тензорах (Grid Search)** | 0.06181 | 0.0000128 | 61.51 мс |
-| **Строгая аналитика (Mellin + Gamma)** | **0.06602** | **0.0000125** *(точнее)* | **1.7062 мс** *(в 36× быстрее)* |
+| **Tensor Grid Search** | 0.06181 | 0.0000128 | 61.51 ms |
+| **Exact Analytical (Mellin + Gamma)** | **0.06602** | **0.0000125** *(lower error)* | **1.7062 ms** *(36× faster)* |
 
-### 2. Строгое аналитическое квантование синтетического каскада (`INT4`)
-Сравнение аналитической минимизации MSE через неполные гамма-функции с перебором по 200 000 сэмплам (`ai_quantization_demo.py`):
+### 2. Data-Free Analytical Quantization on Synthetic Cascades (`INT4`)
+Comparing exact analytical MSE minimization via incomplete gamma functions against grid search over 200,000 samples (`ai_quantization_demo.py`):
 
-| Метод калибровки | Порог отсечения $\alpha$ | Ошибка сжатия (MSE) | Время расчета (мс) |
+| Calibration Method | Clipping Threshold $\alpha$ | Quantization MSE | Runtime (ms) |
 | :--- | :---: | :---: | :---: |
-| **Перебор на данных (Grid Search)** | 1.5469 | 0.005311 | 698.04 мс |
-| **Строгая аналитика (Mellin + Gamma)** | **1.4822** | **0.005343** | **0.6507 мс** *(в 1073× быстрее)* |
+| **Data Grid Search (200k samples)** | 1.5469 | 0.005311 | 698.04 ms |
+| **Exact Analytical (Mellin + Gamma)** | **1.4822** | **0.005343** | **0.6507 ms** *(1073× faster)* |
 
-### 3. Оценка неопределенности в 5-слойной сети за 1 проход
-Распространение сигнала через 5 слоев с умножением весов и нормализацией (`uncertainty_propagation.py`). Численное моделирование не добирает дальний хвост распределения, тогда как аналитика выдает точный эксцесс ($m_4 / m_2^2$) за один проход:
+### 3. Single-Pass Uncertainty Propagation in a 5-Layer Network
+Propagating a noisy signal through 5 layers involving weight multiplication and normalization (`uncertainty_propagation.py`). Numerical sampling fails to capture extreme tail events, whereas the analytical approach recovers exact kurtosis ($m_4 / m_2^2$) in a single pass:
 
-| Метод оценки неопределенности | Среднее ($m_1$) | Дисперсия | Эксцесс ($m_4/m_2^2$) | Время (мс) |
+| Uncertainty Estimation Method | Mean ($m_1$) | Variance | Kurtosis ($m_4/m_2^2$) | Runtime (ms) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Аналитика (1 проход, Mellin Algebra)** | **1.0878** | **2.6614** | **84.2745** | **0.1263 мс** |
-| **MC Dropout (100 прогонов, режим Edge AI)** | 1.1780 | 2.4388 | 15.2265 *(занижен в 5.5×)* | 0.34 мс |
-| **Монте-Карло (200 000 прогонов)** | 1.0930 | 2.6877 | 51.0512 *(недобор хвоста)* | 202.99 мс |
+| **Analytical (1-Pass, Mellin Algebra)** | **1.0878** | **2.6614** | **84.2745** | **0.1263 ms** |
+| **MC Dropout (100 passes, Edge AI mode)** | 1.1780 | 2.4388 | 15.2265 *(5.5× underestimated)* | 0.34 ms |
+| **Monte Carlo (200,000 passes)** | 1.0930 | 2.6877 | 51.0512 *(tail under-sampled)* | 202.99 ms |
 
 ---
 
-## Структура репозитория и запуск
+## Repository Structure & Quick Start
 
-* `moments.py` — ядро алгебры случайных величин (перегрузка операторов `*` и `/`, обобщенный базис `(a, b, c)`, сравнение с Монте-Карло).
-* `ai_quantization_demo.py` — строгое аналитическое квантование в `INT4` через неполные гамма-функции.
-* `uncertainty_propagation.py` — однопроходная оценка неопределенности и тяжелых хвостов в многослойной сети.
-* `real_nn_benchmark.py` — проверка алгоритма на реальных весах и активациях предобученной сети `PyTorch ResNet-18`.
+* `moments.py` — Core random variable algebra (overloaded `*` and `/` operators, generalized `(a, b, c)` basis, Monte Carlo speed benchmarks).
+* `ai_quantization_demo.py` — Exact analytical `INT4` quantization via incomplete gamma functions.
+* `uncertainty_propagation.py` — Single-pass uncertainty and heavy-tail risk estimation in multi-layer networks.
+* `real_nn_benchmark.py` — Validation on real weights and activations of a pretrained `PyTorch ResNet-18` network.
 
 ```bash
 pip install numpy scipy torch torchvision
