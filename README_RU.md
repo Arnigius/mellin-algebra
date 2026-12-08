@@ -1,3 +1,5 @@
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Arnigius/mellin-algebra/blob/main/demo_benchmark.ipynb)
+
 # Mellin Moment Algebra for AI & Signal Processing
 
 Алгебраический аппарат на базе преобразования Меллина для точного аналитического вычисления моментов любого порядка ($m_k$) и плотностей вероятности ($W(x)$) для произведений и частных независимых случайных величин.
