@@ -5,13 +5,13 @@ from scipy.special import gamma
 
 class MellinRV:
     """
-    Прямая реализация вашей матричной нотации Gamma[числитель / знаменатель].
-    Каждый элемент — это пара (coeff_k, shift), означающая Gamma(coeff_k * k + shift).
+    Direct implementation of the matrix notation Gamma[numerator / denominator].
+    Each element is a tuple (coeff_k, shift) representing Gamma(coeff_k * k + shift).
     """
     def __init__(self, scale_terms, num_gammas, den_gammas):
         self.scale_terms = scale_terms  # [(base, power_k), ...] -> base ** (power_k * k)
-        self.num_gammas = num_gammas    # [(coeff_k, shift), ...] в числителе
-        self.den_gammas = den_gammas    # [(coeff_k, shift), ...] в знаменателе
+        self.num_gammas = num_gammas    # [(coeff_k, shift), ...] in numerator
+        self.den_gammas = den_gammas    # [(coeff_k, shift), ...] in denominator
 
     def moment(self, k):
         res = 1.0
@@ -31,7 +31,7 @@ class MellinRV:
         )
 
     def __truediv__(self, other):
-        # При делении X / Y просто меняем знак при k (k -> -k), не переворачивая гамма-функции!
+        # For division X / Y, simply negate the sign of k (k -> -k) without inverting gamma functions!
         inv_scales = [(base, -power_k) for base, power_k in other.scale_terms]
         inv_num = [(-coeff_k, shift) for coeff_k, shift in other.num_gammas]
         inv_den = [(-coeff_k, shift) for coeff_k, shift in other.den_gammas]
@@ -59,14 +59,13 @@ def WeibullRV(k_shape, lam_scale):
     return GeneralizedGammaRV(a=k_shape, b=lam_scale ** (-k_shape), c=k_shape)
 
 
-
-# --- ПРОВЕРКА ТОЧНОСТИ И СКОРОСТИ (АНАЛИТИКА vs МОНТЕ-КАРЛО) ---
+# --- ACCURACY AND SPEED BENCHMARK (ANALYTICAL vs MONTE CARLO) ---
 
 if __name__ == "__main__":
-    N_MC = 1_000_000  # 1 миллион случайных реализаций для проверки
+    N_MC = 1_000_000  # 1 million random realizations for verification
     np.random.seed(42)
 
-    print("=== ТЕСТ 1: Произведение двух распределений Накагами ===")
+    print("=== TEST 1: Product of Two Nakagami Distributions ===")
     x1 = NakagamiRV(m=1.5, sigma=1.0)
     x2 = NakagamiRV(m=2.5, sigma=1.2)
     z_prod = x1 * x2
@@ -84,21 +83,21 @@ if __name__ == "__main__":
     m4_mc = np.mean(z_mc**4)
     t_mc = (time.perf_counter() - t0) * 1000
 
-    print(f"Момент m_1: Аналитика = {m1_analyt:.6f} | Монте-Карло = {m1_mc:.6f}")
-    print(f"Момент m_4: Аналитика = {m4_analyt:.6f} | Монте-Карло = {m4_mc:.6f}")
-    print(f"Время расчета: Аналитика = {t_analyt:.4f} мс | Монте-Карло = {t_mc:.1f} мс (ускорение в {t_mc/t_analyt:.0f} раз)\n")
+    print(f"Moment m_1: Analytical = {m1_analyt:.6f} | Monte Carlo = {m1_mc:.6f}")
+    print(f"Moment m_4: Analytical = {m4_analyt:.6f} | Monte Carlo = {m4_mc:.6f}")
+    print(f"Runtime: Analytical = {t_analyt:.4f} ms | Monte Carlo = {t_mc:.1f} ms ({t_mc/t_analyt:.0f}x speedup)\n")
 
-    print("=== ТЕСТ 2: Частное двух Хи-квадрат (n1=4, n2=10) ===")
+    print("=== TEST 2: Ratio of Two Chi-Squared Distributions (n1=4, n2=10) ===")
     chi1 = ChiSquareRV(n=4)
     chi2 = ChiSquareRV(n=10)
     z_ratio = chi1 / chi2
 
     c1_mc = np.random.chisquare(4, N_MC)
     c2_mc = np.random.chisquare(10, N_MC)
-    print(f"Момент m_2: Аналитика = {z_ratio.moment(2):.6f} | Монте-Карло = {np.mean((c1_mc / c2_mc)**2):.6f} (точное: 0.500000)\n")
+    print(f"Moment m_2: Analytical = {z_ratio.moment(2):.6f} | Monte Carlo = {np.mean((c1_mc / c2_mc)**2):.6f} (exact: 0.500000)\n")
 
-    print("=== ТЕСТ 3: Сложный каскад (Накагами * Вейбулл / Хи-квадрат) ===")
+    print("=== TEST 3: Complex Cascade (Nakagami * Weibull / Chi-Squared) ===")
     w1 = WeibullRV(k_shape=2.0, lam_scale=1.5)
     cascade = (x1 * w1) / chi2
-    print(f"Момент m_1 сложного каскада: {cascade.moment(1):.6f}")
-    print(f"Дробный момент m_0.5:        {cascade.moment(0.5):.6f}")
+    print(f"Moment m_1 of complex cascade: {cascade.moment(1):.6f}")
+    print(f"Fractional moment m_0.5:       {cascade.moment(0.5):.6f}")
