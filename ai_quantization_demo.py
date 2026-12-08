@@ -5,7 +5,7 @@ from scipy.optimize import root, minimize_scalar
 from moments import GeneralizedGammaRV
 
 def quantize_tensor_int4(tensor, clip_threshold):
-    """Симуляция симметричного 4-битного квантования (INT4: уровни 0..7 для амплитуды)."""
+    """Simulate symmetric 4-bit quantization (INT4: levels 0..7 for magnitude)."""
     levels = 7.0
     step = clip_threshold / levels
     clipped = np.clip(tensor, 0, clip_threshold)
@@ -14,8 +14,8 @@ def quantize_tensor_int4(tensor, clip_threshold):
 
 def fit_equivalent_gengamma(m1, m2, m4):
     """
-    Точное восстановление параметров (a, b, c) обобщенного гамма-распределения
-    по трем аналитическим моментам (m_1, m_2, m_4) из аппарата Меллина.
+    Exact parameter recovery (a, b, c) of a Generalized Gamma distribution
+    from three analytical moments (m_1, m_2, m_4) derived via Mellin algebra.
     """
     r1_target = m2 / (m1 ** 2)
     r2_target = m4 / (m2 ** 2)
@@ -40,8 +40,8 @@ def fit_equivalent_gengamma(m1, m2, m4):
 
 def analytical_optimal_threshold(mellin_rv, bits=4):
     """
-    Строгий аналитический поиск порога отсечения alpha, минимизирующего точную MSE
-    через неполные гамма-функции (без эмпирических коэффициентов и прогона данных).
+    Exact analytical search for the clipping threshold alpha minimizing MSE
+    via incomplete gamma functions (without empirical coefficients or calibration data).
     """
     m1 = mellin_rv.moment(1)
     m2 = mellin_rv.moment(2)
@@ -53,9 +53,9 @@ def analytical_optimal_threshold(mellin_rv, bits=4):
 
     def exact_analytical_mse(alpha):
         x = b * (alpha ** c)
-        # 1. Шум округления внутри диапазона [0, alpha]
+        # 1. Granular rounding noise inside [0, alpha]
         mse_granular = (alpha ** 2) / (12.0 * (levels ** 2)) * gammainc(p, x)
-        # 2. Ошибка отсечения выбросов на (alpha, inf) через неполные моменты
+        # 2. Outlier clipping error on (alpha, inf) via incomplete moments
         mse_clip = (
             m2 * gammaincc(p + 2.0 / c, x)
             - 2.0 * alpha * m1 * gammaincc(p + 1.0 / c, x)
@@ -68,19 +68,19 @@ def analytical_optimal_threshold(mellin_rv, bits=4):
 
 if __name__ == "__main__":
     np.random.seed(42)
-    print("=== БЕНЧМАРК: Строгое аналитическое квантование слоя нейросети (INT4) ===\n")
+    print("=== BENCHMARK: Exact Analytical Neural Network Layer Quantization (INT4) ===\n")
 
-    # 1. Распределения амплитуд Весов (W) и Активаций (X)
+    # 1. Magnitude distributions of Weights (W) and Activations (X)
     w_dist = GeneralizedGammaRV(a=1.2, b=2.0, c=2.0)
     x_dist = GeneralizedGammaRV(a=0.9, b=1.5, c=1.4)
 
-    # 2. СТРОГАЯ АНАЛИТИКА (Неполное преобразование Меллина / Гамма-функции)
+    # 2. EXACT ANALYTICAL (Mellin Transform / Incomplete Gamma Functions)
     t0 = time.perf_counter()
     prod_dist = w_dist * x_dist
     alpha_mellin, m2, m4 = analytical_optimal_threshold(prod_dist, bits=4)
     t_mellin = (time.perf_counter() - t0) * 1000
 
-    # 3. ПЕРЕБОР НА ДАННЫХ (Grid Search на 200 000 сэмплах)
+    # 3. DATA GRID SEARCH (200,000 samples)
     N_SAMPLES = 200_000
     w_samples = (np.random.gamma(1.2 / 2.0, 1.0 / 2.0, N_SAMPLES)) ** (1.0 / 2.0)
     x_samples = (np.random.gamma(0.9 / 1.4, 1.0 / 1.5, N_SAMPLES)) ** (1.0 / 1.4)
@@ -96,10 +96,10 @@ if __name__ == "__main__":
 
     mse_mellin = quantize_tensor_int4(wx_tensor, alpha_mellin)
 
-    print(f"Точные моменты произведения W * X: m_2 = {m2:.6f} | m_4 = {m4:.6f}\n")
-    print(f"{'Метод калибровки':<34} | {'Порог alpha':<12} | {'Ошибка MSE':<12} | {'Время (мс)':<12}")
-    print("-" * 78)
-    print(f"{'Перебор на данных (Grid Search)':<34} | {alpha_grid:<12.4f} | {mse_grid:<12.6f} | {t_grid:<12.2f}")
-    print(f"{'Строгая аналитика (Mellin + Gamma)':<34} | {alpha_mellin:<12.4f} | {mse_mellin:<12.6f} | {t_mellin:<12.4f}")
-    print("-" * 78)
-    print(f"ИТОГ: Ускорение в {t_grid / t_mellin:.0f} раз без эмпирических коэффициентов и датасета!")
+    print(f"Exact moments of product W * X: m_2 = {m2:.6f} | m_4 = {m4:.6f}\n")
+    print(f"{'Calibration Method':<34} | {'Threshold alpha':<15} | {'MSE Error':<12} | {'Time (ms)':<12}")
+    print("-" * 81)
+    print(f"{'Data Grid Search (200k samples)':<34} | {alpha_grid:<15.4f} | {mse_grid:<12.6f} | {t_grid:<12.2f}")
+    print(f"{'Exact Analytical (Mellin + Gamma)':<34} | {alpha_mellin:<15.4f} | {mse_mellin:<12.6f} | {t_mellin:<12.4f}")
+    print("-" * 81)
+    print(f"SUMMARY: {t_grid / t_mellin:.0f}x speedup without empirical coefficients or calibration datasets!")
