@@ -92,12 +92,28 @@ if __name__ == "__main__":
     chi2 = ChiSquareRV(n=10)
     z_ratio = chi1 / chi2
 
+    t0 = time.perf_counter()
+    m2_ratio_an = z_ratio.moment(2)
+    t_ratio_an = (time.perf_counter() - t0) * 1000
+
+    t0 = time.perf_counter()
     c1_mc = np.random.chisquare(4, N_MC)
     c2_mc = np.random.chisquare(10, N_MC)
-    print(f"Moment m_2: Analytical = {z_ratio.moment(2):.6f} | Monte Carlo = {np.mean((c1_mc / c2_mc)**2):.6f} (exact: 0.500000)\n")
+    m2_ratio_mc = np.mean((c1_mc / c2_mc)**2)
+    t_ratio_mc = (time.perf_counter() - t0) * 1000
+
+    print(f"Moment m_2: Analytical = {m2_ratio_an:.6f} | Monte Carlo = {m2_ratio_mc:.6f} (exact: 0.500000)")
+    print(f"Runtime: Analytical = {t_ratio_an:.4f} ms | Monte Carlo = {t_ratio_mc:.1f} ms ({t_ratio_mc/t_ratio_an:.0f}x speedup)\n")
 
     print("=== TEST 3: Complex Cascade (Nakagami * Weibull / Chi-Squared) ===")
     w1 = WeibullRV(k_shape=2.0, lam_scale=1.5)
     cascade = (x1 * w1) / chi2
-    print(f"Moment m_1 of complex cascade: {cascade.moment(1):.6f}")
-    print(f"Fractional moment m_0.5:       {cascade.moment(0.5):.6f}")
+
+    t0 = time.perf_counter()
+    m1_casc = cascade.moment(1)
+    m05_casc = cascade.moment(0.5)
+    t_casc_an = (time.perf_counter() - t0) * 1000
+
+    print(f"Moment m_1 of complex cascade: {m1_casc:.6f}")
+    print(f"Fractional moment m_0.5:       {m05_casc:.6f}")
+    print(f"Analytical runtime:            {t_casc_an:.4f} ms")
