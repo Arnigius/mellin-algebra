@@ -99,8 +99,8 @@ Data-free INT4 threshold estimation for an element-wise product $W \cdot X$ of t
 git clone https://github.com/Arnigius/mellin-algebra
 cd mellin-algebra
 pip install numpy scipy torch torchvision
-python moments.py
-python uncertainty_propagation.py
-python ai_quantization_demo.py
 python honest_layer_benchmark.py
 python full_network_benchmark.py
+python uncertainty_propagation.py
+python moments.py
+python ai_quantization_demo.py
