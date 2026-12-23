@@ -1,4 +1,3 @@
-%%writefile honest_layer_benchmark.py
 import time
 import numpy as np
 import torch
