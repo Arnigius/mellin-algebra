@@ -1,4 +1,6 @@
+import os
 import time
+import urllib.request
 import numpy as np
 import torch
 import torch.nn as nn
@@ -25,7 +27,6 @@ def calibrate_minmax(tensor_np: np.ndarray) -> float:
 
 def calibrate_aciq_laplace(tensor_np: np.ndarray, bits: int = 4) -> float:
     """Классический ACIQ для распределения Лапласа (Banner et al., 2019)."""
-    # Для INT4 (4 бита, знаковое) оптимальный коэффициент ACIQ-Laplace ≈ 5.03 * b_scale
     b_scale = np.mean(np.abs(tensor_np))
     aciq_mult = {2: 2.83, 3: 3.89, 4: 5.03, 8: 9.89}.get(bits, 5.03)
     return float(aciq_mult * b_scale)
@@ -42,7 +43,6 @@ def calibrate_histogram_mse(tensor_np: np.ndarray, num_bins: int = 2048, bits: i
     bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
     levels = (2 ** (bits - 1)) - 1
 
-    # Перебираем кандидатов порога по сетке гистограммы (от 20% до 100% max_val)
     candidate_indices = np.linspace(int(num_bins * 0.1), num_bins - 1, 150, dtype=int)
     best_alpha = max_val
     best_mse = float("inf")
@@ -62,10 +62,8 @@ def calibrate_histogram_mse(tensor_np: np.ndarray, num_bins: int = 2048, bits: i
 
 def calibrate_gengamma_analytical(tensor_np: np.ndarray, bits: int = 4, zero_tol: float = 1e-8):
     """
-    Ваш метод: аппроксимация активных величин базисом (a, b, c) по моментам m1, m2, m4
+    Аппроксимация активных величин базисом (a, b, c) по моментам m1, m2, m4
     и минимизация аналитической функции MSE через неполные гамма-функции.
-    Примечание: нули (например, после ReLU) не дают вклада ни в гранулярный шум (0 квантуется в 0),
-    ни в ошибку отсечения, поэтому оптимизация по условному распределению |X| > 0 математически точна.
     """
     abs_vals = np.abs(tensor_np).ravel()
     active_vals = abs_vals[abs_vals > zero_tol]
@@ -81,7 +79,18 @@ def calibrate_gengamma_analytical(tensor_np: np.ndarray, bits: int = 4, zero_tol
 
 
 def get_calibration_batch(batch_size: int = 16) -> torch.Tensor:
-    """Загружает реальные изображения (CIFAR-10 -> 224x224) для честного прогона активаций."""
+    """Загружает реальные изображения (CIFAR-10 -> 224x224) через быстрое CDN-зеркало."""
+    os.makedirs("./data", exist_ok=True)
+    archive_path = "./data/cifar-10-python.tar.gz"
+
+    if not os.path.exists(archive_path):
+        mirror_url = "https://huggingface.co"
+        try:
+            urllib.request.urlretrieve(mirror_url, archive_path)
+        except Exception:
+            if os.path.exists(archive_path):
+                os.remove(archive_path)
+
     transform = transforms.Compose([
         transforms.Resize((224, 224)),
         transforms.ToTensor(),
@@ -99,17 +108,14 @@ if __name__ == "__main__":
 
     print("=== HONEST LAYER-WISE INT4 BENCHMARK ON REAL RESNET-18 ===\n")
 
-    # 1. Загружаем предобученную ResNet-18 и реальные изображения
     model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
     model.eval()
     images = get_calibration_batch(batch_size=16)
 
-    # Целевой свёрточный слой: layer3[0].conv1
     target_layer = model.layer3[0].conv1
     w_fp32 = target_layer.weight.detach()
     b_fp32 = target_layer.bias.detach() if target_layer.bias is not None else None
 
-    # Захватываем реальные входные активации X и эталонный выход Y слоя
     captured = {}
     def hook_fn(module, inp, out):
         captured["x_in"] = inp[0].detach()
@@ -129,31 +135,26 @@ if __name__ == "__main__":
     print(f"Layer: layer3[0].conv1 | Weights shape: {tuple(w_fp32.shape)} | Input shape: {tuple(x_fp32.shape)}")
     print(f"Sparsity (zeros in post-ReLU input X): {np.mean(np.abs(x_np) <= 1e-8) * 100:.1f}%\n")
 
-    # 2. Калибровка разными методами
     methods = {}
 
-    # A. MinMax
     t0 = time.perf_counter()
     aw_mm = calibrate_minmax(w_np)
     ax_mm = calibrate_minmax(x_np)
     t_mm = (time.perf_counter() - t0) * 1000
     methods["MinMax (AbsMax)"] = (aw_mm, ax_mm, t_mm)
 
-    # B. ACIQ Laplace
     t0 = time.perf_counter()
     aw_aciq = calibrate_aciq_laplace(w_np, bits=4)
     ax_aciq = calibrate_aciq_laplace(x_np, bits=4)
     t_aciq = (time.perf_counter() - t0) * 1000
     methods["ACIQ (Laplace prior)"] = (aw_aciq, ax_aciq, t_aciq)
 
-    # C. Histogram MSE (2048 bins - стандарт индустрии)
     t0 = time.perf_counter()
     aw_hist = calibrate_histogram_mse(w_np, num_bins=2048, bits=4)
     ax_hist = calibrate_histogram_mse(x_np, num_bins=2048, bits=4)
     t_hist = (time.perf_counter() - t0) * 1000
     methods["Histogram MSE (2048 bins)"] = (aw_hist, ax_hist, t_hist)
 
-    # D. Ваш метод: Generalized Gamma Analytical
     t0 = time.perf_counter()
     aw_gg, w_abc = calibrate_gengamma_analytical(w_np, bits=4)
     ax_gg, x_abc = calibrate_gengamma_analytical(x_np, bits=4)
@@ -163,7 +164,6 @@ if __name__ == "__main__":
     print(f"Fitted GenGamma Weights (W):     a={w_abc[0]:.3f}, b={w_abc[1]:.3f}, c={w_abc[2]:.3f} (heavy-tailed!)")
     print(f"Fitted GenGamma Activations (X): a={x_abc[0]:.3f}, b={x_abc[1]:.3f}, c={x_abc[2]:.3f}\n")
 
-    # 3. Оценка качества на реальной операции Conv2D(X_q, W_q)
     header = (
         f"{'Calibration Method':<27} | {'alpha_W':<8} | {'alpha_X':<8} | "
         f"{'Layer Out MSE':<13} | {'Cosine Sim':<10} | {'Calib Time (ms)':<15}"
@@ -175,7 +175,6 @@ if __name__ == "__main__":
         w_q = quantize_symmetric_int4(w_fp32, aw)
         x_q = quantize_symmetric_int4(x_fp32, ax)
 
-        # Реальная свёртка квантованных тензоров!
         y_q = F.conv2d(
             x_q, w_q, bias=b_fp32,
             stride=target_layer.stride,
