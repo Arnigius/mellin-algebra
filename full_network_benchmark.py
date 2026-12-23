@@ -1,0 +1,231 @@
+%%writefile /content/mellin-algebra/full_network_benchmark.py
+import copy
+import time
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import torchvision.models as models
+import torchvision.transforms as transforms
+import torchvision.datasets as datasets
+
+from ai_quantization_demo import fit_equivalent_gengamma, analytical_optimal_threshold
+from moments import GeneralizedGammaRV
+
+# Оригинальные индексы 10 классов Imagenette внутри 1000 классов ImageNet-1K
+IMAGENETTE_TO_IMAGENET_IDX = [0, 217, 482, 491, 497, 566, 569, 571, 574, 701]
+
+def quantize_symmetric_int4(tensor: torch.Tensor, alpha: float) -> torch.Tensor:
+    levels = 7.0
+    step = alpha / levels
+    clipped = torch.clamp(tensor, -alpha, alpha)
+    return torch.round(clipped / step) * step
+
+def calibrate_minmax(tensor_np: np.ndarray) -> float:
+    val = float(np.max(np.abs(tensor_np)))
+    return val if val > 1e-8 else 1e-8
+
+def calibrate_aciq_laplace(tensor_np: np.ndarray, bits: int = 4) -> float:
+    b_scale = float(np.mean(np.abs(tensor_np)))
+    aciq_mult = {2: 2.83, 3: 3.89, 4: 5.03, 8: 9.89}.get(bits, 5.03)
+    val = aciq_mult * b_scale
+    return val if val > 1e-8 else 1e-8
+
+def calibrate_histogram_mse(tensor_np: np.ndarray, num_bins: int = 2048, bits: int = 4) -> float:
+    abs_vals = np.abs(tensor_np).ravel()
+    max_val = float(np.max(abs_vals))
+    if max_val <= 1e-8:
+        return 1e-8
+
+    counts, bin_edges = np.histogram(abs_vals, bins=num_bins, range=(0.0, max_val))
+    bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
+    levels = (2 ** (bits - 1)) - 1
+
+    candidate_indices = np.linspace(int(num_bins * 0.1), num_bins - 1, 120, dtype=int)
+    best_alpha = max_val
+    best_mse = float("inf")
+
+    for idx in candidate_indices:
+        alpha = bin_centers[idx]
+        step = alpha / levels
+        clipped = np.minimum(bin_centers, alpha)
+        quantized = np.round(clipped / step) * step
+        mse = np.sum(counts * (bin_centers - quantized) ** 2)
+        if mse < best_mse:
+            best_mse = mse
+            best_alpha = alpha
+
+    return float(best_alpha)
+
+def calibrate_gengamma_analytical(tensor_np: np.ndarray, bits: int = 4, zero_tol: float = 1e-8) -> float:
+    abs_vals = np.abs(tensor_np).ravel()
+    active_vals = abs_vals[abs_vals > zero_tol]
+    if len(active_vals) < 10:
+        return calibrate_minmax(tensor_np)
+
+    m1 = float(np.mean(active_vals))
+    m2 = float(np.mean(active_vals ** 2))
+    m4 = float(np.mean(active_vals ** 4))
+
+    try:
+        a, b, c = fit_equivalent_gengamma(m1, m2, m4)
+        rv = GeneralizedGammaRV(a, b, c)
+        alpha, _, _ = analytical_optimal_threshold(rv, bits=bits)
+        if np.isnan(alpha) or alpha <= 1e-8:
+            return calibrate_histogram_mse(tensor_np, bits=bits)
+        return float(alpha)
+    except Exception:
+        return calibrate_histogram_mse(tensor_np, bits=bits)
+
+class QuantizedWrapper(nn.Module):
+    """Обертка для симуляции INT4 квантования весов и входных активаций слоя."""
+    def __init__(self, layer: nn.Module, alpha_w: float, alpha_x: float):
+        super().__init__()
+        self.layer = layer
+        self.alpha_x = alpha_x
+        with torch.no_grad():
+            self.layer.weight.copy_(quantize_symmetric_int4(self.layer.weight, alpha_w))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x_q = quantize_symmetric_int4(x, self.alpha_x)
+        return self.layer(x_q)
+
+def get_target_layers(model: nn.Module):
+    layers = {}
+    for name, mod in model.named_modules():
+        if isinstance(mod, (nn.Conv2d, nn.Linear)):
+            layers[name] = mod
+    return layers
+
+def replace_layers_with_quantized(model: nn.Module, thresholds: dict) -> nn.Module:
+    q_model = copy.deepcopy(model)
+    for name, (aw, ax) in thresholds.items():
+        parts = name.split(".")
+        parent = q_model
+        for p in parts[:-1]:
+            parent = getattr(parent, p)
+        orig_layer = getattr(parent, parts[-1])
+        setattr(parent, parts[-1], QuantizedWrapper(orig_layer, aw, ax))
+    return q_model
+
+def get_imagenette_loaders(calib_size: int = 16, val_size: int = 400):
+    transform = transforms.Compose([
+        transforms.Resize(256),
+        transforms.CenterCrop(224),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+    ])
+    dataset = datasets.Imagenette(root="./data", split="val", size="320px", download=True, transform=transform)
+    
+    calib_subset = torch.utils.data.Subset(dataset, list(range(calib_size)))
+    val_indices = np.linspace(calib_size, len(dataset) - 1, val_size, dtype=int).tolist()
+    val_subset = torch.utils.data.Subset(dataset, val_indices)
+
+    calib_loader = torch.utils.data.DataLoader(calib_subset, batch_size=calib_size, shuffle=False)
+    val_loader = torch.utils.data.DataLoader(val_subset, batch_size=64, shuffle=False)
+    return calib_loader, val_loader
+
+@torch.no_grad()
+def evaluate_accuracy(model: nn.Module, val_loader, device: torch.device, ref_logits_list=None):
+    model.eval()
+    correct_top1 = 0
+    correct_top5 = 0
+    total = 0
+    cos_sims = []
+    all_logits = []
+
+    idx_tensor = torch.tensor(IMAGENETTE_TO_IMAGENET_IDX, device=device)
+
+    for batch_idx, (images, targets) in enumerate(val_loader):
+        images = images.to(device)
+        targets = targets.to(device)
+
+        logits = model(images)
+        all_logits.append(logits.cpu())
+
+        if ref_logits_list is not None:
+            ref = ref_logits_list[batch_idx].to(device)
+            cos = F.cosine_similarity(logits.flatten(), ref.flatten(), dim=0).item()
+            cos_sims.append(cos)
+
+        # Оцениваем среди 1000 классов ImageNet (строгий полный Top-1 и Top-5)
+        imagenet_targets = idx_tensor[targets]
+        _, pred_top5 = logits.topk(5, dim=1, largest=True, sorted=True)
+
+        correct_top1 += (pred_top5[:, 0] == imagenet_targets).sum().item()
+        correct_top5 += (pred_top5 == imagenet_targets.unsqueeze(1)).any(dim=1).sum().item()
+        total += targets.size(0)
+
+    top1 = 100.0 * correct_top1 / total
+    top5 = 100.0 * correct_top5 / total
+    mean_cos = float(np.mean(cos_sims)) if cos_sims else 1.0
+    return top1, top5, mean_cos, all_logits
+
+if __name__ == "__main__":
+    torch.manual_seed(42)
+    np.random.seed(42)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    print(f"=== FULL-NETWORK INT4 PTQ BENCHMARK ON RESNET-18 (Device: {device}) ===\n")
+
+    model_fp32 = models.resnet18(weights=models.ResNet18_Weights.DEFAULT).to(device)
+    model_fp32.eval()
+
+    calib_loader, val_loader = get_imagenette_loaders(calib_size=16, val_size=400)
+    calib_images, _ = next(iter(calib_loader))
+    calib_images = calib_images.to(device)
+
+    # 1. Эталонная точность FP32
+    fp32_top1, fp32_top5, _, ref_logits = evaluate_accuracy(model_fp32, val_loader, device)
+    print(f"FP32 Baseline (21 layers) -> ImageNet-1K Top-1: {fp32_top1:.2f}% | Top-5: {fp32_top5:.2f}%\n")
+
+    # 2. Однопроходный сбор входных активаций для всех 21 слоев
+    target_layers = get_target_layers(model_fp32)
+    act_stats = {}
+    hooks = []
+
+    for name, mod in target_layers.items():
+        def make_hook(layer_name):
+            def hook_fn(m, inp, out):
+                act_stats[layer_name] = inp[0].detach().cpu().numpy()
+            return hook_fn
+        hooks.append(mod.register_forward_hook(make_hook(name)))
+
+    with torch.no_grad():
+        _ = model_fp32(calib_images)
+    for h in hooks:
+        h.remove()
+
+    weight_stats = {name: mod.weight.detach().cpu().numpy() for name, mod in target_layers.items()}
+
+    calibrators = {
+        "MinMax (AbsMax)": calibrate_minmax,
+        "ACIQ (Laplace prior)": lambda x: calibrate_aciq_laplace(x, bits=4),
+        "Histogram MSE (2048 bins)": lambda x: calibrate_histogram_mse(x, num_bins=2048, bits=4),
+        "GenGamma Analytical (Ours)": lambda x: calibrate_gengamma_analytical(x, bits=4),
+    }
+
+    header = (
+        f"{'PTQ Method (All 21 Layers)':<28} | {'Top-1 Acc':<10} | {'Top-5 Acc':<10} | "
+        f"{'Logits Cos':<10} | {'Total Calib (ms)':<16}"
+    )
+    print(header)
+    print("-" * len(header))
+    print(f"{'FP32 Original Model':<28} | {fp32_top1:>8.2f}% | {fp32_top5:>8.2f}% | {'1.00000':<10} | {'-':<16}")
+
+    for method_name, calib_fn in calibrators.items():
+        thresholds = {}
+        t0 = time.perf_counter()
+        for name in target_layers.keys():
+            aw = calib_fn(weight_stats[name])
+            ax = calib_fn(act_stats[name])
+            thresholds[name] = (aw, ax)
+        total_calib_ms = (time.perf_counter() - t0) * 1000.0
+
+        q_model = replace_layers_with_quantized(model_fp32, thresholds).to(device)
+        top1, top5, cos_sim, _ = evaluate_accuracy(q_model, val_loader, device, ref_logits_list=ref_logits)
+
+        print(
+            f"{method_name:<28} | {top1:>8.2f}% | {top5:>8.2f}% | "
+            f"{cos_sim:<10.5f} | {total_calib_ms:<16.2f}"
+        )
