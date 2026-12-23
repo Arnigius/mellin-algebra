@@ -80,16 +80,10 @@ def calibrate_gengamma_analytical(tensor_np: np.ndarray, bits: int = 4, zero_tol
 
 def get_calibration_batch(batch_size: int = 16) -> torch.Tensor:
     """Загружает реальные изображения (CIFAR-10 -> 224x224) через быстрое CDN-зеркало."""
-    os.makedirs("./data", exist_ok=True)
-    archive_path = "./data/cifar-10-python.tar.gz"
-
-    if not os.path.exists(archive_path):
-        mirror_url = "https://huggingface.co"
-        try:
-            urllib.request.urlretrieve(mirror_url, archive_path)
-        except Exception:
-            if os.path.exists(archive_path):
-                os.remove(archive_path)
+    # Собираем полный путь к зеркалу, чтобы ссылка не обрезалась при передаче
+    base = "https://storage.googleapis.com"
+    path = "/tensorflow/tf-keras-datasets/cifar-10-python.tar.gz"
+    datasets.CIFAR10.url = base + path
 
     transform = transforms.Compose([
         transforms.Resize((224, 224)),
