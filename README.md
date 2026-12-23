@@ -29,10 +29,10 @@ We evaluate symmetric INT4 post-training quantization on a real convolutional la
 
 | Calibration Method | $\alpha_W$ | $\alpha_X$ | Layer Output MSE | Cosine Similarity | Calib Time (ms) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| MinMax (AbsMax) | 0.3920 | 5.5716 | 0.070540 | 0.91425 | 2.00 |
-| ACIQ (Laplace prior, $c=1$) | 0.1053 | 0.8209 | 0.016302 | 0.98206 | 2.17 |
-| Histogram MSE (2048 bins) | 0.1124 | 1.2609 | 0.009559 | 0.98871 | 32.47 |
-| **GenGamma Analytical (Ours)** | **0.1114** | **1.3235** | **0.009478** | **0.98879** | **26.46** |
+| MinMax (AbsMax) | 0.3920 | 5.5716 | 0.070540 | 0.91425 | 3.72 |
+| ACIQ (Laplace prior, $c=1$) | 0.1053 | 0.8209 | 0.016302 | 0.98206 | 2.69 |
+| Histogram MSE (2048 bins) | 0.1124 | 1.2609 | 0.009559 | 0.98871 | 36.68 |
+| **GenGamma Analytical (Ours)** | **0.1114** | **1.3235** | **0.009478** | **0.98879** | **26.88** |
 
 **Key Takeaway:** Because real `ResNet-18` weights exhibit a heavy sub-exponential tail ($c=0.352$), the standard Laplace assumption in ACIQ ($c=1$) over-clips the tensor and yields **1.72x higher output MSE**. Our adaptive 3-parameter basis achieves the **lowest layer output MSE** and **1.23x faster calibration** than the industry-standard 2048-bin histogram search.
 
