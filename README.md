@@ -31,12 +31,12 @@ We evaluate symmetric INT4 post-training quantization on a real convolutional la
 
 | Calibration Method | $\alpha_W$ | $\alpha_X$ | Layer Output MSE | Cosine Similarity | Calib Time (ms) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| MinMax (AbsMax) | 0.3920 | 5.5716 | 0.070540 | 0.91425 | 3.72 |
-| ACIQ (Laplace prior, $c=1$) | 0.1053 | 0.8209 | 0.016302 | 0.98206 | 2.69 |
-| Histogram MSE (2048 bins) | 0.1124 | 1.2609 | 0.009559 | 0.98871 | 36.68 |
-| **GenGamma Analytical (Ours)** | **0.1114** | **1.3235** | **0.009478** | **0.98879** | **26.88** |
+| MinMax (AbsMax) | 0.3920 | 5.5716 | 0.070540 | 0.91425 | 2.08 |
+| ACIQ (Laplace prior, $c=1$) | 0.1053 | 0.8209 | 0.016302 | 0.98206 | 2.17 |
+| Histogram MSE (2048 bins) | 0.1124 | 1.2609 | 0.009559 | 0.98871 | 33.24 |
+| **GenGamma Analytical (Ours)** | **0.1114** | **1.3235** | **0.009478** | **0.98879** | **26.02** |
 
-**Key Takeaway:** Because real `ResNet-18` weights exhibit a heavy sub-exponential tail ($c=0.352$), the standard Laplace assumption in ACIQ ($c=1$) over-clips the tensor and yields **1.72x higher output MSE**. Our adaptive 3-parameter basis achieves the **lowest layer output MSE** and **1.23x faster calibration** than the industry-standard 2048-bin histogram search.
+**Key Takeaway:** Because real `ResNet-18` weights exhibit a heavy sub-exponential tail ($c=0.352$), the standard Laplace assumption in ACIQ ($c=1$) over-clips the tensor and yields **1.72x higher output MSE**. Our adaptive 3-parameter basis achieves the **lowest layer output MSE** and **1.28x faster calibration** than the industry-standard 2048-bin histogram search.
 
 ---
 
@@ -47,19 +47,19 @@ Zero-shot post-training quantization of `ResNet-18` (symmetric per-tensor `W4A4`
 | PTQ Method (All 21 Layers, W4A4) | ImageNet Top-1 Acc | ImageNet Top-5 Acc | Logits Cosine Sim | Total Calib Time |
 | :--- | :---: | :---: | :---: | :---: |
 | FP32 Original Model | 76.25% | 93.25% | 1.00000 | — |
-| MinMax (AbsMax) | 0.00% | 2.25% | 0.14622 | 38.51 ms |
-| ACIQ (Laplace prior, $c=1$) | 0.00% | 1.25% | 0.31191 | 47.58 ms |
-| Histogram MSE (2048 bins) | 20.25% | 45.75% | 0.61395 | 740.33 ms |
-| **GenGamma Analytical (Ours)** | **22.75%** | **48.50%** | **0.62354** | **669.72 ms** |
+| MinMax (AbsMax) | 0.00% | 2.25% | 0.14622 | 42.64 ms |
+| ACIQ (Laplace prior, $c=1$) | 0.00% | 1.25% | 0.31191 | 45.63 ms |
+| Histogram MSE (2048 bins) | 20.25% | 45.75% | 0.61395 | 742.14 ms |
+| **GenGamma Analytical (Ours)** | **22.75%** | **48.50%** | **0.62354** | **668.70 ms** |
 
 #### B. Standard Mixed-Precision PTQ (19 Hidden Layers in INT4 + `conv1`/`fc` in FP32)
 | PTQ Method (Mixed-Precision W4A4) | ImageNet Top-1 Acc | ImageNet Top-5 Acc | Logits Cosine Sim | Total Calib Time |
 | :--- | :---: | :---: | :---: | :---: |
 | FP32 Original Model | 76.25% | 93.25% | 1.00000 | — |
-| MinMax (AbsMax) | 0.50% | 4.00% | 0.23659 | 38.51 ms |
-| ACIQ (Laplace prior, $c=1$) | 0.00% | 1.75% | 0.38887 | 47.58 ms |
-| Histogram MSE (2048 bins) | 33.00% | 61.00% | 0.70564 | 740.33 ms |
-| **GenGamma Analytical (Ours)** | **33.75%** | **62.25%** | **0.71716** | **669.72 ms** |
+| MinMax (AbsMax) | 0.50% | 4.00% | 0.23659 | 42.64 ms |
+| ACIQ (Laplace prior, $c=1$) | 0.00% | 1.75% | 0.38887 | 45.63 ms |
+| Histogram MSE (2048 bins) | 33.00% | 61.00% | 0.70564 | 742.14 ms |
+| **GenGamma Analytical (Ours)** | **33.75%** | **62.25%** | **0.71716** | **668.70 ms** |
 
 **Key Takeaway:** Under strict per-tensor `W4A4` quantization without QAT or outlier smoothing, fixed-prior methods (MinMax, ACIQ) collapse completely (`0.00%–0.50%` Top-1), whereas adaptive 3-parameter Generalized Gamma calibration consistently outperforms 2048-bin histogram search across **Top-1/Top-5 accuracy**, **logits cosine similarity**, and **calibration speed** (~10% faster on CPU).
 
@@ -70,26 +70,26 @@ Estimating output mean, variance, and tail kurtosis ($m_4/m_2^2$) across a 5-sta
 
 | Uncertainty Estimation Method | Mean | Variance | Kurtosis ($m_4/m_2^2$) | Runtime (ms) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Analytical (1-Pass, Mellin Exact)** | **1.0878** | **2.6614** | **84.2745** | **0.1170** |
-| Monte Carlo (100 passes) | 1.1780 | 2.4388 | 15.2265 | 0.37 |
-| Monte Carlo (200,000 passes) | 1.0930 | 2.6877 | 51.0512 | 148.32 |
-| Monte Carlo (5,000,000 passes) | 1.0888 | 2.6661 | 75.5914 | 3893.13 |
+| **Analytical (1-Pass, Mellin Exact)** | **1.0878** | **2.6614** | **84.2745** | **0.2494** |
+| Monte Carlo (100 passes) | 1.1780 | 2.4388 | 15.2265 | 0.52 |
+| Monte Carlo (200,000 passes) | 1.0930 | 2.6877 | 51.0512 | 216.26 |
+| Monte Carlo (5,000,000 passes) | 1.0888 | 2.6661 | 75.5914 | 3961.55 |
 
-**Key Takeaway:** Repeated division by stochastic normalization factors induces heavy Inverse-Gamma tails. Even **5,000,000** Monte Carlo forward passes take nearly 4 seconds and still underestimate the true analytical kurtosis (`75.59` vs exact `84.27`), whereas Mellin algebra yields the **exact closed-form solution in 0.117 ms (33,277x faster)** with zero sampling variance.
+**Key Takeaway:** Repeated division by stochastic normalization factors induces heavy Inverse-Gamma tails. Even **5,000,000** Monte Carlo forward passes take nearly 4 seconds and still underestimate the true analytical kurtosis (`75.59` vs exact `84.27`), whereas Mellin algebra yields the **exact closed-form solution in 0.2494 ms (15,882x faster)** with zero sampling variance.
 
 ---
 
 ### 4. Exact Analytical Moments of Products & Ratios (`moments.py`)
 Verification of closed-form Mellin moment algebra against Monte Carlo simulations:
-* **Product of two Nakagami distributions:** $m_1 = 2.103994$ (MC: $2.103619$), $m_4 = 77.414400$ (MC: $77.752564$) — **4271x speedup**.
-* **Ratio of two $\chi^2$ distributions ($n_1=4, n_2=10$):** $m_2 = 0.500000$ (exact: $0.500000$) — **8499x speedup**.
+* **Product of two Nakagami distributions:** $m_1 = 2.103994$ (MC: $2.103619$), $m_4 = 77.414400$ (MC: $77.752564$) — **2113x speedup**.
+* **Ratio of two $\chi^2$ distributions ($n_1=4, n_2=10$):** $m_2 = 0.500000$ (exact: $0.500000$) — **7228x speedup**.
 
 ---
 
 ### 5. Synthetic Multiplicative Gating Quantization (`ai_quantization_demo.py`)
 Data-free INT4 threshold estimation for an element-wise product $W \cdot X$ of two Generalized Gamma distributions:
-* **Raw Tensor Grid Search (200k samples):** $\alpha = 1.5469$, $\text{MSE} = 0.005311$, Time = $433.44\text{ ms}$.
-* **Analytical Objective + 1D Optimization:** $\alpha = 1.4822$, $\text{MSE} = 0.005343$, Time = $0.5359\text{ ms}$ (**809x faster**).
+* **Raw Tensor Grid Search (200k samples):** $\alpha = 1.5469$, $\text{MSE} = 0.005311$, Time = $471.37\text{ ms}$.
+* **Analytical Objective + 1D Optimization:** $\alpha = 1.4822$, $\text{MSE} = 0.005343$, Time = $0.5699\text{ ms}$ (**827x faster**).
 
 ---
 
