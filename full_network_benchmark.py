@@ -14,21 +14,25 @@ from moments import GeneralizedGammaRV
 # Оригинальные индексы 10 классов Imagenette внутри 1000 классов ImageNet-1K
 IMAGENETTE_TO_IMAGENET_IDX = [0, 217, 482, 491, 497, 566, 569, 571, 574, 701]
 
+
 def quantize_symmetric_int4(tensor: torch.Tensor, alpha: float) -> torch.Tensor:
     levels = 7.0
     step = alpha / levels
     clipped = torch.clamp(tensor, -alpha, alpha)
     return torch.round(clipped / step) * step
 
+
 def calibrate_minmax(tensor_np: np.ndarray) -> float:
     val = float(np.max(np.abs(tensor_np)))
     return val if val > 1e-8 else 1e-8
+
 
 def calibrate_aciq_laplace(tensor_np: np.ndarray, bits: int = 4) -> float:
     b_scale = float(np.mean(np.abs(tensor_np)))
     aciq_mult = {2: 2.83, 3: 3.89, 4: 5.03, 8: 9.89}.get(bits, 5.03)
     val = aciq_mult * b_scale
     return val if val > 1e-8 else 1e-8
+
 
 def calibrate_histogram_mse(tensor_np: np.ndarray, num_bins: int = 2048, bits: int = 4) -> float:
     abs_vals = np.abs(tensor_np).ravel()
@@ -56,6 +60,7 @@ def calibrate_histogram_mse(tensor_np: np.ndarray, num_bins: int = 2048, bits: i
 
     return float(best_alpha)
 
+
 def calibrate_gengamma_analytical(tensor_np: np.ndarray, bits: int = 4, zero_tol: float = 1e-8) -> float:
     abs_vals = np.abs(tensor_np).ravel()
     active_vals = abs_vals[abs_vals > zero_tol]
@@ -76,6 +81,7 @@ def calibrate_gengamma_analytical(tensor_np: np.ndarray, bits: int = 4, zero_tol
     except Exception:
         return calibrate_histogram_mse(tensor_np, bits=bits)
 
+
 class QuantizedWrapper(nn.Module):
     """Обертка для симуляции INT4 квантования весов и входных активаций слоя."""
     def __init__(self, layer: nn.Module, alpha_w: float, alpha_x: float):
@@ -89,6 +95,7 @@ class QuantizedWrapper(nn.Module):
         x_q = quantize_symmetric_int4(x, self.alpha_x)
         return self.layer(x_q)
 
+
 def get_target_layers(model: nn.Module):
     layers = {}
     for name, mod in model.named_modules():
@@ -96,9 +103,13 @@ def get_target_layers(model: nn.Module):
             layers[name] = mod
     return layers
 
-def replace_layers_with_quantized(model: nn.Module, thresholds: dict) -> nn.Module:
+
+def replace_layers_with_quantized(model: nn.Module, thresholds: dict, skip_layers=None) -> nn.Module:
+    skip_layers = set(skip_layers or [])
     q_model = copy.deepcopy(model)
     for name, (aw, ax) in thresholds.items():
+        if name in skip_layers:
+            continue
         parts = name.split(".")
         parent = q_model
         for p in parts[:-1]:
@@ -106,6 +117,7 @@ def replace_layers_with_quantized(model: nn.Module, thresholds: dict) -> nn.Modu
         orig_layer = getattr(parent, parts[-1])
         setattr(parent, parts[-1], QuantizedWrapper(orig_layer, aw, ax))
     return q_model
+
 
 def get_imagenette_loaders(calib_size: int = 16, val_size: int = 400):
     transform = transforms.Compose([
@@ -123,6 +135,7 @@ def get_imagenette_loaders(calib_size: int = 16, val_size: int = 400):
     calib_loader = torch.utils.data.DataLoader(calib_subset, batch_size=calib_size, shuffle=False)
     val_loader = torch.utils.data.DataLoader(val_subset, batch_size=64, shuffle=False)
     return calib_loader, val_loader
+
 
 @torch.no_grad()
 def evaluate_accuracy(model: nn.Module, val_loader, device: torch.device, ref_logits_list=None):
@@ -160,12 +173,29 @@ def evaluate_accuracy(model: nn.Module, val_loader, device: torch.device, ref_lo
     mean_cos = float(np.mean(cos_sims)) if cos_sims else 1.0
     return top1, top5, mean_cos, all_logits
 
+
+def print_benchmark_table(title: str, fp32_top1: float, fp32_top5: float, results: list):
+    header = (
+        f"{title:<31} | {'Top-1 Acc':<10} | {'Top-5 Acc':<10} | "
+        f"{'Logits Cos':<10} | {'Total Calib (ms)':<16}"
+    )
+    print(header)
+    print("-" * len(header))
+    print(f"{'FP32 Original Model':<31} | {fp32_top1:>8.2f}% | {fp32_top5:>8.2f}% | {'1.00000':<10} | {'-':<16}")
+    for method_name, top1, top5, cos_sim, calib_ms in results:
+        print(
+            f"{method_name:<31} | {top1:>8.2f}% | {top5:>8.2f}% | "
+            f"{cos_sim:<10.5f} | {calib_ms:<16.2f}"
+        )
+    print()
+
+
 if __name__ == "__main__":
     torch.manual_seed(42)
     np.random.seed(42)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    print(f"=== FULL-NETWORK INT4 PTQ BENCHMARK ON RESNET-18 (Device: {device}) ===\n")
+    print(f"=== FULL-NETWORK INT4 PTQ BENCHMARK ON RESNET-18 (Device: {device}, Calib: 16 imgs) ===\n")
 
     model_fp32 = models.resnet18(weights=models.ResNet18_Weights.DEFAULT).to(device)
     model_fp32.eval()
@@ -204,14 +234,9 @@ if __name__ == "__main__":
         "GenGamma Analytical (Ours)": lambda x: calibrate_gengamma_analytical(x, bits=4),
     }
 
-    header = (
-        f"{'PTQ Method (All 21 Layers)':<28} | {'Top-1 Acc':<10} | {'Top-5 Acc':<10} | "
-        f"{'Logits Cos':<10} | {'Total Calib (ms)':<16}"
-    )
-    print(header)
-    print("-" * len(header))
-    print(f"{'FP32 Original Model':<28} | {fp32_top1:>8.2f}% | {fp32_top5:>8.2f}% | {'1.00000':<10} | {'-':<16}")
-
+    # Калибруем пороги один раз для всех методов
+    calibrated_thresholds = {}
+    calib_times = {}
     for method_name, calib_fn in calibrators.items():
         thresholds = {}
         t0 = time.perf_counter()
@@ -219,12 +244,27 @@ if __name__ == "__main__":
             aw = calib_fn(weight_stats[name])
             ax = calib_fn(act_stats[name])
             thresholds[name] = (aw, ax)
-        total_calib_ms = (time.perf_counter() - t0) * 1000.0
+        calib_times[method_name] = (time.perf_counter() - t0) * 1000.0
+        calibrated_thresholds[method_name] = thresholds
 
-        q_model = replace_layers_with_quantized(model_fp32, thresholds).to(device)
+    # 3. Режим А: Экстремальное квантование ВСЕХ 21 слоев (включая входной conv1 и выходной fc)
+    results_all_int4 = []
+    for method_name in calibrators.keys():
+        q_model = replace_layers_with_quantized(
+            model_fp32, calibrated_thresholds[method_name], skip_layers=None
+        ).to(device)
         top1, top5, cos_sim, _ = evaluate_accuracy(q_model, val_loader, device, ref_logits_list=ref_logits)
+        results_all_int4.append((method_name, top1, top5, cos_sim, calib_times[method_name]))
 
-        print(
-            f"{method_name:<28} | {top1:>8.2f}% | {top5:>8.2f}% | "
-            f"{cos_sim:<10.5f} | {total_calib_ms:<16.2f}"
-        )
+    print_benchmark_table("PTQ (All 21 Layers in INT4)", fp32_top1, fp32_top5, results_all_int4)
+
+    # 4. Режим Б: Индустриальный стандарт Mixed-Precision (conv1 и fc в FP32, остальные 19 слоев в INT4)
+    results_mixed = []
+    for method_name in calibrators.keys():
+        q_model = replace_layers_with_quantized(
+            model_fp32, calibrated_thresholds[method_name], skip_layers={"conv1", "fc"}
+        ).to(device)
+        top1, top5, cos_sim, _ = evaluate_accuracy(q_model, val_loader, device, ref_logits_list=ref_logits)
+        results_mixed.append((method_name, top1, top5, cos_sim, calib_times[method_name]))
+
+    print_benchmark_table("Mixed PTQ (19 INT4 + conv1/fc)", fp32_top1, fp32_top5, results_mixed)
