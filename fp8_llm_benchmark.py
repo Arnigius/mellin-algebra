@@ -12,7 +12,7 @@ from moments import GeneralizedGammaRV
 FP8_E4M3_MAX = 448.0
 
 def quantize_fp8_e4m3(tensor: torch.Tensor, alpha: float) -> torch.Tensor:
-    """Честное квантование в аппаратный формат torch.float8_e4m3fn с масштабом alpha / 448."""
+    """Квантование в аппаратный формат torch.float8_e4m3fn с масштабом alpha / 448."""
     scale = alpha / FP8_E4M3_MAX
     if scale <= 1e-12:
         return torch.zeros_like(tensor)
@@ -20,32 +20,29 @@ def quantize_fp8_e4m3(tensor: torch.Tensor, alpha: float) -> torch.Tensor:
     q_fp8 = scaled.to(torch.float8_e4m3fn)
     return q_fp8.to(tensor.dtype) * scale
 
-def fp8_e4m3_analytical_mse(alpha: float, rv: GeneralizedGammaRV) -> float:
+def fp8_e4m3_analytical_mse(alpha: float, params: tuple, m1: float, m2: float) -> float:
     """
     Аналитическая функция MSE для кусочно-равномерной сетки FP8 (E4M3FN)
     в базисе обобщённого гамма-распределения (a, b, c).
     """
     if alpha <= 1e-12:
-        return rv.moment(2)
+        return m2
 
-    a, b, c = rv.a, rv.b, rv.c
+    a, b, c = params
     p0 = a / c
     p1 = (a + 1.0) / c
     p2 = (a + 2.0) / c
-
-    m1 = rv.moment(1)
-    m2 = rv.moment(2)
 
     # 1. Субнормальная зона [0, alpha * 2^-6 / 448]
     x_sub = alpha * (2.0 ** -6) / FP8_E4M3_MAX
     delta_sub = alpha * (2.0 ** -9) / FP8_E4M3_MAX
     gran_mse = ((delta_sub ** 2) / 12.0) * gammainc(p0, b * (x_sub ** c))
 
-    # 2. 15 нормальных октав k = -6 ... 8 (для k=8 верхняя граница усечена до alpha = 448 * scale)
+    # 2. 15 нормальных октав k = -6 ... 8 (верхняя граница последней октавы равна alpha)
     exps = np.arange(-6, 9, dtype=np.float64)
     x_low = alpha * (2.0 ** exps) / FP8_E4M3_MAX
     x_high = alpha * (2.0 ** (exps + 1.0)) / FP8_E4M3_MAX
-    x_high[-1] = alpha  # Максимум E4M3FN равен 448 = 1.75 * 2^8
+    x_high[-1] = alpha
     deltas = alpha * (2.0 ** (exps - 3.0)) / FP8_E4M3_MAX
 
     cdf_low = gammainc(p0, b * (x_low ** c))
@@ -75,12 +72,13 @@ def calibrate_fp8_gengamma(tensor_np: np.ndarray, zero_tol: float = 1e-8):
 
     a, b, c = fit_equivalent_gengamma(m1, m2, m4)
     rv = GeneralizedGammaRV(a, b, c)
+    rv_m1 = rv.moment(1)
+    rv_m2 = rv.moment(2)
 
-    # Для FP8 оптимальный порог обычно лежит в диапазоне [0.3 * max, 1.05 * max]
     res = minimize_scalar(
         fp8_e4m3_analytical_mse,
-        bounds=(0.15 * max_val, 1.05 * max_val),
-        args=(rv,),
+        bounds=(0.10 * max_val, 1.05 * max_val),
+        args=((a, b, c), rv_m1, rv_m2),
         method="bounded",
         options={"xatol": 1e-6}
     )
@@ -93,7 +91,7 @@ def calibrate_fp8_histogram(tensor_np: np.ndarray, num_bins: int = 2048) -> floa
     bin_centers = torch.tensor(0.5 * (bin_edges[:-1] + bin_edges[1:]), dtype=torch.float32)
     counts_t = torch.tensor(counts, dtype=torch.float32)
 
-    candidates = np.linspace(0.2 * max_val, max_val, 100)
+    candidates = np.linspace(0.15 * max_val, max_val, 100)
     best_alpha = max_val
     best_mse = float("inf")
 
@@ -114,17 +112,15 @@ if __name__ == "__main__":
     print(f"=== FP8 (E4M3FN) ANALYTICAL BENCHMARK ON REAL LLM ({model_id}) ===\n")
 
     tokenizer = AutoTokenizer.from_pretrained(model_id)
-    model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float32)
+    model = AutoModelForCausalLM.from_pretrained(model_id, dtype=torch.float32)
     model.eval()
 
-    # Реальный промпт для снятия активаций MLP-слоя с выбросами (outlier channels)
     prompts = [
         "Explain the mathematical connection between the Mellin transform, Meijer G-functions, and heavy-tailed distributions in deep neural networks.",
         "In low-bit floating-point quantization such as FP8 E4M3, piecewise-uniform mantissa steps scale exponentially across octaves while extreme outliers dominate clipping error."
     ]
     inputs = tokenizer(prompts, return_tensors="pt", padding=True)
 
-    # Целевой линейный слой: MLP gate_proj в середине сети (layer 14)
     target_layer = model.model.layers[14].mlp.gate_proj
     w_fp32 = target_layer.weight.detach()
 
@@ -149,21 +145,18 @@ if __name__ == "__main__":
 
     methods = {}
 
-    # 1. AbsMax (стандартный FP8 per-tensor scaling)
     t0 = time.perf_counter()
     aw_mm = float(np.max(np.abs(w_np)))
     ax_mm = float(np.max(np.abs(x_np)))
     t_mm = (time.perf_counter() - t0) * 1000
     methods["AbsMax (Standard FP8)"] = (aw_mm, ax_mm, t_mm)
 
-    # 2. Histogram MSE (2048 bins)
     t0 = time.perf_counter()
     aw_hist = calibrate_fp8_histogram(w_np, num_bins=2048)
     ax_hist = calibrate_fp8_histogram(x_np, num_bins=2048)
     t_hist = (time.perf_counter() - t0) * 1000
     methods["Histogram MSE (2048 bins)"] = (aw_hist, ax_hist, t_hist)
 
-    # 3. Наша точная кусочно-равномерная формула FP8 E4M3 в базисе (a, b, c)
     t0 = time.perf_counter()
     aw_gg, w_abc = calibrate_fp8_gengamma(w_np)
     ax_gg, x_abc = calibrate_fp8_gengamma(x_np)
