@@ -68,7 +68,7 @@ Data-free INT4 threshold estimation for an element-wise product $W \\cdot X$ of 
 ## Quick Start
 
 ```bash
-git clone [https://github.com](https://github.com/Arnigius/mellin-algebra)
+git clone https://github.com/Arnigius/mellin-algebra
 cd mellin-algebra
 pip install numpy scipy torch torchvision
 python moments.py
