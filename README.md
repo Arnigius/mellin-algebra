@@ -1,3 +1,5 @@
+https://colab.research.google.com/github/Arnigius/mellin-algebra/blob/main/demo_benchmark.ipynb
+
 # Mellin Moment Algebra for AI & Signal Processing
 
 An algebraic framework based on the Mellin transform for exact analytical computation of arbitrary-order moments ($m_k$) and probability density functions ($W(x)$) for products and ratios of independent random variables.
