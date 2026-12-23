@@ -40,7 +40,22 @@ We evaluate symmetric INT4 post-training quantization on a real convolutional la
 
 ---
 
-### 2. Uncertainty Propagation in a 5-Layer Multiplicative Cascade (`uncertainty_propagation.py`)
+### 2. Full-Network INT4 PTQ on ResNet-18 (`full_network_benchmark.py`)
+End-to-end post-training quantization of **all 21 layers** (20 `Conv2d` + `Linear` classifier, both weights and activations quantized to symmetric `INT4` without fine-tuning) evaluated on ImageNet-1K validation classes (Imagenette subset, 400 images):
+
+| PTQ Method (All 21 Layers, W4A4) | ImageNet Top-1 Acc | ImageNet Top-5 Acc | Logits Cosine Sim | Total Calib Time |
+| :--- | :---: | :---: | :---: | :---: |
+| FP32 Original Model | 76.25% | 93.25% | 1.00000 | — |
+| MinMax (AbsMax) | 0.00% | 2.25% | 0.14622 | 49.00 ms |
+| ACIQ (Laplace prior, $c=1$) | 0.00% | 1.25% | 0.31191 | 52.03 ms |
+| Histogram MSE (2048 bins) | 20.25% | 45.75% | 0.61395 | 889.72 ms |
+| **GenGamma Analytical (Ours)** | **22.75%** | **48.50%** | **0.62354** | **661.40 ms** |
+
+*(Note: Under aggressive full-network W4A4 quantization without keeping the sensitive first/last layers in FP16, fixed-prior analytical methods like ACIQ collapse completely, whereas adaptive 3-parameter Generalized Gamma calibration preserves higher end-to-end accuracy than 2048-bin histogram search in 26% less calibration time.)*
+
+---
+
+### 3. Uncertainty Propagation in a 5-Layer Multiplicative Cascade (`uncertainty_propagation.py`)
 Estimating output mean, variance, and tail kurtosis ($m_4/m_2^2$) across a 5-layer stochastic cascade $Y_i = (Y_{i-1} \\cdot W_i) / N_i$:
 
 | Uncertainty Estimation Method | Mean | Variance | Kurtosis ($m_4/m_2^2$) | Runtime (ms) |
@@ -51,14 +66,14 @@ Estimating output mean, variance, and tail kurtosis ($m_4/m_2^2$) across a 5-lay
 
 ---
 
-### 3. Exact Analytical Moments of Products & Ratios (`moments.py`)
+### 4. Exact Analytical Moments of Products & Ratios (`moments.py`)
 Verification of closed-form Mellin moment algebra against $1,000,000$-sample Monte Carlo simulations:
 * **Product of two Nakagami distributions:** $m_1 = 2.103994$ (MC: $2.103619$), $m_4 = 77.414400$ (MC: $77.752564$) — **2191x speedup**.
 * **Ratio of two $\\chi^2$ distributions ($n_1=4, n_2=10$):** $m_2 = 0.500000$ (exact: $0.500000$) — **7251x speedup**.
 
 ---
 
-### 4. Synthetic Multiplicative Gating Quantization (`ai_quantization_demo.py`)
+### 5. Synthetic Multiplicative Gating Quantization (`ai_quantization_demo.py`)
 Data-free INT4 threshold estimation for an element-wise product $W \\cdot X$ of two Generalized Gamma distributions:
 * **Raw Tensor Grid Search (200k samples):** $\\alpha = 1.5469$, $\\text{MSE} = 0.005311$, Time = $739.28\\text{ ms}$.
 * **Analytical Objective + 1D Optimization:** $\\alpha = 1.4822$, $\\text{MSE} = 0.005343$, Time = $0.7216\\text{ ms}$ (**1024x faster**).
@@ -75,3 +90,4 @@ python moments.py
 python uncertainty_propagation.py
 python ai_quantization_demo.py
 python honest_layer_benchmark.py
+python full_network_benchmark.py
