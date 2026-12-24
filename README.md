@@ -76,7 +76,7 @@ All benchmarks are self-contained and can be executed directly in the sequence b
 
 ### 5. Uncertainty Propagation in Deep Multiplicative Cascades (`uncertainty_propagation.py`)
 * **What it tests:** Closed-form estimation of output mean, variance, and tail kurtosis ($m_4/m_2^2$) across a 5-stage stochastic cascade $Y_i = (Y_{i-1} \cdot W_i) / N_i$ involving repeated division by random normalization factors.
-* **Key advantage:** Repeated division induces heavy Inverse-Gamma tails. Even **5,000,000 Monte Carlo passes** take several seconds and still systematically underestimate true tail kurtosis due to slow tail convergence, whereas Mellin algebra yields the **exact closed-form solution in a single pass (~15,000–40,000x faster)** with zero sampling variance.
+* **Key advantage:** Repeated division induces heavy Inverse-Gamma tails. Even **5,000,000 Monte Carlo passes** take several seconds and still systematically underestimate true tail kurtosis due to slow tail convergence, whereas Mellin algebra yields the **exact closed-form solution in a single pass (~15,000–30,000x faster)** with zero sampling variance.
 
 ### 6. Exact Analytical Moments, Data-Driven MCF Fitting & `O(1)` Quantiles (`moments.py`)
 * **What it tests:** Symbolic-matrix computation of integer and fractional moments ($m_{0.5}, m_1, m_2, m_4$) for products and ratios of classical distributions (Nakagami, Weibull, $\chi^2$), as well as empirical tensor compression via `MellinRV.from_data()` to extrapolate higher-order moments ($m_6$), predict product-layer moments ($W \cdot X$), and compute `99.99%` quantiles in $O(1)$ without sorting.
