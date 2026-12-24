@@ -43,7 +43,7 @@ W(z) = \frac{1}{2\pi i} \int_{\gamma - i\infty}^{\gamma + i\infty} A_Z(p)\,z^{-p
 $$
 
 * **Exact Closed-Form PDF (Slater's Theorem):** For finite cascades ($n$ stages), closing the contour yields an exact analytical sum of generalized hypergeometric functions $\mathstrut_0 F_{n-1}$ (with logarithmic limit transitions for equal poles).
-* **Fast Moment Projection for High-Dimensional Neural Tensors:** When $n$ is large (e.g., matrix dimensions $2048$–$4096$ in deep neural networks), evaluating $\mathstrut_0 F_{n-1}$ directly is computationally expensive. Instead, we extract three exact moments from $A_Z(p)$ (or directly from empirical tensor data) and project the distribution onto an equivalent single-term Generalized Gamma manifold ($n=1$, where $\mathstrut_0 F_0(-;-;-bx^c) = e^{-bx^c}$):
+* **Fast Moment Projection for High-Dimensional Neural Tensors:** When $n$ is large (e.g., matrix dimensions 2048–4096 in deep neural networks), evaluating $\mathstrut_0 F_{n-1}$ directly is computationally expensive. Instead, we extract three exact moments from $A_Z(p)$ (or directly from empirical tensor data) and project the distribution onto an equivalent single-term Generalized Gamma manifold ($n=1$, where $\mathstrut_0 F_0(-;-;-bx^c) = e^{-bx^c}$):
 
 $$
 W(x; a, b, c) = \frac{c \cdot b^{a/c}}{\Gamma(a/c)} x^{a-1} \exp(-b x^c)
