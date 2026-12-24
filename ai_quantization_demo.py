@@ -1,8 +1,9 @@
 import time
 import numpy as np
-from scipy.special import gamma, gammainc, gammaincc
+from scipy.special import gammaln, gammainc, gammaincc
 from scipy.optimize import root, minimize_scalar
 from moments import GeneralizedGammaRV
+
 
 def quantize_tensor_int4(tensor, clip_threshold):
     """Simulate symmetric 4-bit quantization (INT4: levels 0..7 for magnitude)."""
@@ -12,31 +13,40 @@ def quantize_tensor_int4(tensor, clip_threshold):
     quantized = np.round(clipped / step) * step
     return np.mean((tensor - quantized) ** 2)
 
+
 def fit_equivalent_gengamma(m1, m2, m4):
     """
     Exact parameter recovery (a, b, c) of a Generalized Gamma distribution
     from three analytical moments (m_1, m_2, m_4) derived via Mellin algebra.
+    Uses gammaln in log-space to prevent float64 overflow on heavy-tailed distributions.
     """
-    r1_target = m2 / (m1 ** 2)
-    r2_target = m4 / (m2 ** 2)
+    log_r1_target = np.log(m2) - 2.0 * np.log(m1)
+    log_r2_target = np.log(m4) - 2.0 * np.log(m2)
 
     def moment_equations(vars_log):
-        p = np.exp(vars_log[0])  # p = a / c > 0
-        c = np.exp(vars_log[1])  # c > 0
-        g0 = gamma(p)
-        g1 = gamma(p + 1.0 / c)
-        g2 = gamma(p + 2.0 / c)
-        g4 = gamma(p + 4.0 / c)
-        r1 = (g2 * g0) / (g1 ** 2)
-        r2 = (g4 * g0) / (g2 ** 2)
-        return [np.log(r1 / r1_target), np.log(r2 / r2_target)]
+        # Ограничиваем диапазон экспоненты для численной устойчивости солвера
+        p = np.exp(np.clip(vars_log[0], -12.0, 12.0))  # p = a / c > 0
+        c = np.exp(np.clip(vars_log[1], -6.0, 6.0))    # c > 0
+
+        lg0 = gammaln(p)
+        lg1 = gammaln(p + 1.0 / c)
+        lg2 = gammaln(p + 2.0 / c)
+        lg4 = gammaln(p + 4.0 / c)
+
+        log_r1 = lg2 + lg0 - 2.0 * lg1
+        log_r2 = lg4 + lg0 - 2.0 * lg2
+        return [log_r1 - log_r1_target, log_r2 - log_r2_target]
 
     sol = root(moment_equations, x0=[0.0, 0.0], method="hybr")
-    p = np.exp(sol.x[0])
-    c = np.exp(sol.x[1])
+    p = np.exp(np.clip(sol.x[0], -12.0, 12.0))
+    c = np.exp(np.clip(sol.x[1], -6.0, 6.0))
     a = p * c
-    b = (gamma(p + 1.0 / c) / (m1 * gamma(p))) ** c
-    return a, b, c
+
+    # Вычисляем b через gammaln без переполнения gamma()
+    log_b = c * (gammaln(p + 1.0 / c) - gammaln(p) - np.log(m1))
+    b = np.exp(log_b)
+    return float(a), float(b), float(c)
+
 
 def analytical_optimal_threshold(mellin_rv, bits=4):
     """
@@ -47,7 +57,12 @@ def analytical_optimal_threshold(mellin_rv, bits=4):
     m2 = mellin_rv.moment(2)
     m4 = mellin_rv.moment(4)
 
-    a, b, c = fit_equivalent_gengamma(m1, m2, m4)
+    # Если передан объект с известными (a, b, c), используем их напрямую; иначе восстанавливаем по моментам
+    if hasattr(mellin_rv, "a") and hasattr(mellin_rv, "b") and hasattr(mellin_rv, "c"):
+        a, b, c = mellin_rv.a, mellin_rv.b, mellin_rv.c
+    else:
+        a, b, c = fit_equivalent_gengamma(m1, m2, m4)
+
     p = a / c
     levels = (2 ** (bits - 1)) - 1
 
@@ -63,8 +78,13 @@ def analytical_optimal_threshold(mellin_rv, bits=4):
         )
         return mse_granular + mse_clip
 
-    res = minimize_scalar(exact_analytical_mse, bounds=(0.1 * np.sqrt(m2), 10.0 * np.sqrt(m2)), method="bounded")
-    return res.x, m2, m4
+    res = minimize_scalar(
+        exact_analytical_mse,
+        bounds=(0.1 * np.sqrt(m2), 10.0 * np.sqrt(m2)),
+        method="bounded",
+    )
+    return float(res.x), float(m2), float(m4)
+
 
 if __name__ == "__main__":
     np.random.seed(42)
