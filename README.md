@@ -103,6 +103,8 @@ python fp8_layer_benchmark.py
 python uncertainty_propagation.py
 python moments.py
 python ai_quantization_demo.py
+```
+
 ---
 
 **License & Commercial Inquiries:** Copyright (c) 2026 Maxim Deyneko (Arnigius). Published for evaluation purposes only — see `LICENSE` for details. For commercial licensing or research collaboration, please contact via GitHub/e-mail.
