@@ -80,7 +80,7 @@ All benchmarks are self-contained and can be executed directly in the sequence b
 
 ### 6. Exact Analytical Moments, Data-Driven MCF Fitting & `O(1)` Quantiles (`moments.py`)
 * **What it tests:** Symbolic-matrix computation of integer and fractional moments ($m_{0.5}, m_1, m_2, m_4$) for products and ratios of classical distributions (Nakagami, Weibull, $\chi^2$), as well as empirical tensor compression via `MellinRV.from_data()` to extrapolate higher-order moments ($m_6$), predict product-layer moments ($W \cdot X$), and compute `99.99%` quantiles in $O(1)$ without sorting.
-* **Key advantage:** Replaces numerical integration, Monte Carlo sampling, and $O(N \log N)$ array sorting with exact gamma-ratio arithmetic, delivering **hundreds to thousands of times speedup**.
+* **Key advantage:** Replaces numerical integration, Monte Carlo sampling, and $O(N \log N)$ array sorting with exact gamma-ratio arithmetic, delivering **hundreds of times speedup**.
 
 ### 7. Synthetic Multiplicative Gating Quantization (`ai_quantization_demo.py`)
 * **What it tests:** Data-free INT4 clipping threshold optimization for an element-wise product $W \cdot X$ of two Generalized Gamma distributions compared against a 200,000-sample brute-force grid search.
