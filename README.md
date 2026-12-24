@@ -2,25 +2,45 @@
 
 # Mellin Moment Algebra for AI & Signal Processing
 
-An algebraic framework based on the Mellin transform for exact analytical computation of arbitrary-order moments ($m_k$) and probability density functions ($W(x)$) for products and ratios of independent random variables.
+An algebraic framework based on the **Method of Multiplicative Characteristic Functions (MCF)** and the Mellin transform for exact analytical computation of arbitrary-order moments ($m_k$), tail probabilities, and probability density functions ($W(x)$) for products and ratios of independent random variables.
 
 ## Why It Matters for AI Optimization & Signal Processing
-* **No Logarithmic Transformations:** Preserves the native multiplicative structure of data and operates directly on likelihood ratios without log-domain distortions.
+* **No Logarithmic Transformations:** Preserves the native multiplicative structure of data and operates directly on likelihood ratios without log-domain distortions or Gaussian approximations (Lyapunov's theorem).
 * **Accurate Heavy-Tail Modeling:** The three-parameter Generalized Gamma basis $(a, b, c)$ captures sub-exponential distributions of real neural network weights ($c \approx 0.35$), outperforming fixed Gaussian ($c=2$) or Laplacian ($c=1$) priors used in standard analytical quantizers.
 * **Arbitrary & Fractional Moment Selection:** Allows choosing low-order fractional moments ($m_{0.5}, m_1, m_2$) to suppress outlier variance on small per-channel weight slices, or higher-order moments ($m_1, m_2, m_4$) for large activation tensors.
+* **O(1) Tensor Compression & Querying (`MellinRV.from_data`):** Compresses multi-million-element tensors into just 3 MCF parameters $(a, b, c)$, enabling $O(1)$ analytical extrapolation of higher-order moments, product-cascade predictions without matrix multiplication, and exact quantile estimation without $O(N \log N)$ array sorting.
 * **Unified Analytical Calibration (INT4, FP4, FP8):** Expresses both uniform (`INT4`) and floating-point (`FP4 E2M1`, `FP8 E4M3`) quantization distortion in closed form via regularized incomplete gamma functions $P(s, x)$ and $Q(s, x)$, avoiding heavy histogram grid searches and empirical heuristics.
-* **Exact Tail Risk in Deep Cascades:** Closed-form estimation of higher-order kurtosis ($m_4/m_2^2$) in heavy-tailed cascades, where even multi-million-sample Monte Carlo simulations systematically underestimate rare outlier risks due to slow tail convergence.
 
 ---
 
-## Mathematical Foundation
+## Theoretical Foundation
 
-The framework maps distributions into a three-parameter Generalized Gamma basis $(a, b, c)$, which unifies classical distributions (Nakagami, Weibull, Rayleigh, Gamma, $\chi^2$, Exponential) via their Mellin characteristic functions:
+### 1. Multiplicative Characteristic Functions (MCF)
+For a continuous positive random variable with PDF $W(x)$, its Multiplicative Characteristic Function is defined via the Mellin transform:
 
-$$W(x) = \frac{c \cdot b^{a/c}}{\Gamma(a/c)} x^{a-1} \exp(-b x^c), \qquad m_k = b^{-k/c} \frac{\Gamma\left(\frac{a+k}{c}\right)}{\Gamma\left(\frac{a}{c}\right)}$$
+$$A(p) = \mathcal{M}\{W\}(p) = \int_0^\infty W(x)\,x^{p-1}\,dx = \mathbb{E}[X^{p-1}]$$
 
-* **Uniform Quantization (`INT4`):** Expected granular noise inside $[0, \alpha]$ scales with $P(p, b\alpha^c)$, while overload clipping error on $(\alpha, \infty)$ is computed via incomplete moments $Q(p + k/c, b\alpha^c)$.
-* **Floating-Point Quantization (`FP4 E2M1`, `FP8 E4M3`):** Subnormal rounding noise near zero is modeled via $P(p, b x_{\text{sub}}^c)$, mantissa quantization across normal octaves scales with the incomplete second moment $m_2 \cdot [P(p + 2/c, b\alpha^c) - P(p + 2/c, b x_{\text{sub}}^c)]$, and tail clipping uses the exact same incomplete-moment overload term.
+For a broad class of distributions (Generalized Gamma, Nakagami, Weibull, Rayleigh, Gamma, $\chi^2$, Exponential), the MCF reduces to a unified three-parameter gamma form:
+
+$$A_k(p) = \frac{b_k^{-(p-1)/c_k}}{\Gamma(a_k/c_k)} \Gamma\!\left(\frac{a_k + p - 1}{c_k}\right)$$
+
+Under multiplication or division of independent random variables $Z = \prod_{k=1}^n X_k^{\pm 1}$, the composite MCF is obtained purely algebraically without convolution or logarithmic distortion, and any integer or fractional moment follows immediately at $p = k + 1$:
+
+$$A_Z(p) = \prod_{k=1}^n A_k(p), \qquad m_k = \mathbb{E}[Z^k] = A_Z(k + 1)$$
+
+### 2. Exact Inverse Mellin Transform vs. Moment Projection
+Recovering the exact PDF $W(z)$ from a composite MCF requires evaluating the Mellin–Barnes contour integral:
+
+$$W(z) = \frac{1}{2\pi i} \int_{\gamma - i\infty}^{\gamma + i\infty} A_Z(p)\,z^{-p}\,dp$$
+
+* **Exact Closed-Form PDF (Slater's Theorem):** For finite cascades ($n$ stages), closing the contour yields an exact analytical sum of generalized hypergeometric functions ${}_0F_{n-1}$ (with logarithmic limit transitions for equal poles).
+* **Fast Moment Projection for High-Dimensional Neural Tensors:** When $n$ is large (e.g., matrix dimensions $2048$–$4096$ in deep neural networks), evaluating ${}_0F_{n-1}$ directly is computationally expensive. Instead, we extract three exact moments from $A_Z(p)$ (or directly from empirical tensor data) and project the distribution onto an equivalent single-term Generalized Gamma manifold ($n=1$, where ${}_0F_0(-;-;-bx^c) = e^{-bx^c}$):
+
+$$W(x; a, b, c) = \frac{c \cdot b^{a/c}}{\Gamma(a/c)} x^{a-1} \exp(-b x^c)$$
+
+On this manifold, tail probabilities $P(|X| > T) = Q(a/c, bT^c)$, quantiles, and quantization MSE integrals collapse into fast regularized incomplete gamma functions:
+* **Uniform Quantization (`INT4`):** Granular rounding noise inside $[0, \alpha]$ scales with $P(p, b\alpha^c)$, while overload clipping error on $(\alpha, \infty)$ is computed via incomplete moments $Q(p + k/c, b\alpha^c)$.
+* **Floating-Point Quantization (`FP4 E2M1`, `FP8 E4M3`):** Subnormal rounding noise near zero scales with $P(p, b x_{\text{sub}}^c)$, mantissa quantization across normal octaves scales with the incomplete second moment $m_2 \cdot [P(p + 2/c, b\alpha^c) - P(p + 2/c, b x_{\text{sub}}^c)]$, and tail clipping uses the exact same incomplete-moment overload term.
 
 ---
 
@@ -48,9 +68,9 @@ All benchmarks are self-contained and can be executed directly in the sequence b
 * **What it tests:** Closed-form estimation of output mean, variance, and tail kurtosis ($m_4/m_2^2$) across a 5-stage stochastic cascade $Y_i = (Y_{i-1} \cdot W_i) / N_i$ involving repeated division by random normalization factors.
 * **Key advantage:** Repeated division induces heavy Inverse-Gamma tails. Even **5,000,000 Monte Carlo passes** take several seconds and still systematically underestimate true tail kurtosis due to slow tail convergence, whereas Mellin algebra yields the **exact closed-form solution in a single pass (~15,000–40,000x faster)** with zero sampling variance.
 
-### 6. Exact Analytical Moments of Products & Ratios (`moments.py`)
-* **What it tests:** Symbolic-matrix computation of integer and fractional moments ($m_{0.5}, m_1, m_2, m_4$) for products and ratios of classical distributions (Nakagami, Weibull, $\chi^2$) against 1,000,000-sample Monte Carlo simulations.
-* **Key advantage:** Replaces numerical integration and stochastic sampling with exact gamma-ratio arithmetic, delivering **thousands of times speedup** with exact analytical precision.
+### 6. Exact Analytical Moments, Data-Driven MCF Fitting & O(1) Quantiles (`moments.py`)
+* **What it tests:** Symbolic-matrix computation of integer and fractional moments ($m_{0.5}, m_1, m_2, m_4$) for products and ratios of classical distributions (Nakagami, Weibull, $\chi^2$), as well as empirical tensor compression via `MellinRV.from_data()` to extrapolate higher-order moments ($m_6$), predict product-layer moments ($W \cdot X$), and compute `99.99%` quantiles in $O(1)$ without sorting.
+* **Key advantage:** Replaces numerical integration, Monte Carlo sampling, and $O(N \log N)$ array sorting with exact gamma-ratio arithmetic, delivering **hundreds to thousands of times speedup**.
 
 ### 7. Synthetic Multiplicative Gating Quantization (`ai_quantization_demo.py`)
 * **What it tests:** Data-free INT4 clipping threshold optimization for an element-wise product $W \cdot X$ of two Generalized Gamma distributions compared against a 200,000-sample brute-force grid search.
