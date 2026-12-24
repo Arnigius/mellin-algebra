@@ -51,19 +51,20 @@ class MellinRV:
         return self.__mul__(other)
 
     def __truediv__(self, other):
-        if isinstance(other, MellinRV):
-            inv_scales = [(b, -p) for b, p in other.scale_terms]
-            inv_num = [(-c, s) for c, s in other.num_gammas]
-            inv_den = [(-c, s) for c, s in other.den_gammas]
-            return MellinRV(
-                scale_terms=self.scale_terms + inv_scales,
-                num_gammas=self.num_gammas + inv_den,
-                den_gammas=self.den_gammas + inv_num,
-                abc=None,
-            )
-        if isinstance(other, (int, float)) and other > 0:
-            return self.__mul__(1.0 / float(other))
-        raise TypeError("Unsupported operand type for MellinRV division")
+      if isinstance(other, MellinRV):
+        inv_scales = [(b, -p) for b, p in other.scale_terms]
+        inv_num = [(-c, s) for c, s in other.num_gammas]
+        inv_den = [(-c, s) for c, s in other.den_gammas]
+        return MellinRV(
+            scale_terms=self.scale_terms + inv_scales,
+            num_gammas=self.num_gammas + inv_num,
+            den_gammas=self.den_gammas + inv_den,
+            abc=None,
+        )
+      if isinstance(other, (int, float)) and other > 0:
+        return self.__mul__(1.0 / float(other))
+      raise TypeError("Unsupported operand type for MellinRV division")
+
 
     def __pow__(self, power):
         p = float(power)
