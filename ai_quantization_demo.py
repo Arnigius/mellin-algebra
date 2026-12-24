@@ -78,14 +78,18 @@ def fit_equivalent_gengamma_fractional(m05, m1, m2):
     return float(a), float(b), float(c)
 
 
-def analytical_optimal_threshold(mellin_rv, bits=4, abc=None):
+def analytical_optimal_threshold(mellin_rv, bits=4, abc=None, moments=None):
     """
     Exact analytical search for the clipping threshold alpha minimizing MSE
     via incomplete gamma functions (without empirical coefficients or calibration data).
     """
-    m1 = mellin_rv.moment(1)
-    m2 = mellin_rv.moment(2)
-    m4 = mellin_rv.moment(4)
+    if moments is not None:
+        m1, m2 = moments
+        m4 = None
+    else:
+        m1 = mellin_rv.moment(1)
+        m2 = mellin_rv.moment(2)
+        m4 = mellin_rv.moment(4)
 
     if abc is not None:
         a, b, c = abc
@@ -112,7 +116,7 @@ def analytical_optimal_threshold(mellin_rv, bits=4, abc=None):
         bounds=(0.1 * np.sqrt(m2), 10.0 * np.sqrt(m2)),
         method="bounded",
     )
-    return float(res.x), float(m2), float(m4)
+    return float(res.x), float(m2), (float(m4) if m4 is not None else 0.0)
 
 
 if __name__ == "__main__":
