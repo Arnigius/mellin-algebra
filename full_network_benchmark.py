@@ -99,23 +99,19 @@ def calibrate_gengamma_1d(arr: np.ndarray, bits: int = 4, zero_tol: float = 1e-8
 
 # --- Поканальная (per-channel) калибровка весов ---
 
+import warnings
+
 def calibrate_weights_per_channel(weight_np: np.ndarray, method: str, bits: int = 4) -> np.ndarray:
-    """
-    Возвращает массив порогов alpha формы [out_channels].
-    weight_np имеет форму [out_channels, in_channels, kH, kW] или [out_features, in_features].
-    """
     out_channels = weight_np.shape[0]
     w_flat = weight_np.reshape(out_channels, -1)
     abs_w = np.abs(w_flat)
 
     if method == "minmax":
-        alphas = np.max(abs_w, axis=1)
-        return np.maximum(alphas, 1e-8)
+        return np.maximum(np.max(abs_w, axis=1), 1e-8)
 
     if method == "aciq":
         aciq_mult = {2: 2.83, 3: 3.89, 4: 5.03, 8: 9.89}.get(bits, 5.03)
-        alphas = aciq_mult * np.mean(abs_w, axis=1)
-        return np.maximum(alphas, 1e-8)
+        return np.maximum(aciq_mult * np.mean(abs_w, axis=1), 1e-8)
 
     if method == "hist":
         return np.array(
@@ -124,26 +120,39 @@ def calibrate_weights_per_channel(weight_np: np.ndarray, method: str, bits: int 
         )
 
     if method == "gengamma":
-        # Векторизованный расчет моментов сразу по всем каналам (axis=1)
         m1_vec = np.mean(abs_w, axis=1)
         m2_vec = np.mean(abs_w ** 2, axis=1)
         m4_vec = np.mean(abs_w ** 4, axis=1)
 
         alphas = np.zeros(out_channels, dtype=np.float32)
-        for i in range(out_channels):
-            if m1_vec[i] <= 1e-8:
-                alphas[i] = 1e-8
-                continue
-            try:
-                a, b, c = fit_equivalent_gengamma(float(m1_vec[i]), float(m2_vec[i]), float(m4_vec[i]))
-                rv = GeneralizedGammaRV(a, b, c)
-                alpha, _, _ = analytical_optimal_threshold(rv, bits=bits)
-                if np.isnan(alpha) or alpha <= 1e-8:
-                    alphas[i] = calibrate_histogram_mse_1d(w_flat[i], bits=bits)
-                else:
-                    alphas[i] = float(alpha)
-            except Exception:
-                alphas[i] = calibrate_histogram_mse_1d(w_flat[i], bits=bits)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            for i in range(out_channels):
+                m1, m2, m4 = float(m1_vec[i]), float(m2_vec[i]), float(m4_vec[i])
+                if m1 <= 1e-8 or m2 <= 1e-16:
+                    alphas[i] = 1e-8
+                    continue
+
+                kurtosis = m4 / (m2 ** 2)
+                # Если выборка в канале слишком мала или эксцесс экстремальный (c -> 0),
+                # избегаем переполнения gamma() и используем быстрый fallback
+                if w_flat.shape[1] < 256 or kurtosis > 40.0:
+                    alphas[i] = calibrate_aciq_laplace_1d(w_flat[i], bits=bits)
+                    continue
+
+                try:
+                    a, b, c = fit_equivalent_gengamma(m1, m2, m4)
+                    if not (np.isfinite(a) and np.isfinite(b) and np.isfinite(c)) or c < 0.15:
+                        alphas[i] = calibrate_aciq_laplace_1d(w_flat[i], bits=bits)
+                        continue
+                    rv = GeneralizedGammaRV(a, b, c)
+                    alpha, _, _ = analytical_optimal_threshold(rv, bits=bits)
+                    if not np.isfinite(alpha) or alpha <= 1e-8:
+                        alphas[i] = calibrate_aciq_laplace_1d(w_flat[i], bits=bits)
+                    else:
+                        alphas[i] = float(alpha)
+                except Exception:
+                    alphas[i] = calibrate_aciq_laplace_1d(w_flat[i], bits=bits)
         return alphas
 
     raise ValueError(f"Unknown method: {method}")
