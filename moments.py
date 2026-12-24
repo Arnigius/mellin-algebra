@@ -192,7 +192,7 @@ def GeneralizedGammaRV(a, b, c):
 
 def NakagamiRV(m, omega=None, sigma=None):
   if omega is None and sigma is not None:
-    omega = float(sigma) ** 2
+    omega = 2.0 * (float(sigma) ** 2)
   elif omega is None:
     omega = 1.0
   return GeneralizedGammaRV(a=2.0 * m, b=m / float(omega), c=2.0)
