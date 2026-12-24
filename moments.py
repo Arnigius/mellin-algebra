@@ -190,8 +190,12 @@ def GeneralizedGammaRV(a, b, c):
         abc=(float(a), float(b), float(c)),
     )
 
-def NakagamiRV(m, omega):
-    return GeneralizedGammaRV(a=2.0 * m, b=m / omega, c=2.0)
+def NakagamiRV(m, omega=None, sigma=None):
+  if omega is None and sigma is not None:
+    omega = float(sigma) ** 2
+  elif omega is None:
+    omega = 1.0
+  return GeneralizedGammaRV(a=2.0 * m, b=m / float(omega), c=2.0)
 
 def WeibullRV(k, lam):
     return GeneralizedGammaRV(a=k, b=1.0 / (lam ** k), c=k)
