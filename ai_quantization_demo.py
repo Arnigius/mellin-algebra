@@ -17,14 +17,13 @@ def quantize_tensor_int4(tensor, clip_threshold):
 def fit_equivalent_gengamma(m1, m2, m4):
     """
     Exact parameter recovery (a, b, c) of a Generalized Gamma distribution
-    from three analytical moments (m_1, m_2, m_4) derived via Mellin algebra.
+    from integer moments (m_1, m_2, m_4) derived via Mellin algebra.
     Uses gammaln in log-space to prevent float64 overflow on heavy-tailed distributions.
     """
     log_r1_target = np.log(m2) - 2.0 * np.log(m1)
     log_r2_target = np.log(m4) - 2.0 * np.log(m2)
 
     def moment_equations(vars_log):
-        # Ограничиваем диапазон экспоненты для численной устойчивости солвера
         p = np.exp(np.clip(vars_log[0], -12.0, 12.0))  # p = a / c > 0
         c = np.exp(np.clip(vars_log[1], -6.0, 6.0))    # c > 0
 
@@ -42,13 +41,44 @@ def fit_equivalent_gengamma(m1, m2, m4):
     c = np.exp(np.clip(sol.x[1], -6.0, 6.0))
     a = p * c
 
-    # Вычисляем b через gammaln без переполнения gamma()
     log_b = c * (gammaln(p + 1.0 / c) - gammaln(p) - np.log(m1))
     b = np.exp(log_b)
     return float(a), float(b), float(c)
 
 
-def analytical_optimal_threshold(mellin_rv, bits=4):
+def fit_equivalent_gengamma_fractional(m05, m1, m2):
+    """
+    Low-variance parameter recovery (a, b, c) of a Generalized Gamma distribution
+    from fractional/lower-order Mellin moments (m_0.5, m_1, m_2).
+    Avoids 4th-moment outlier sensitivity on small per-channel weight slices.
+    """
+    log_r1_target = np.log(m1) - 2.0 * np.log(m05)
+    log_r2_target = np.log(m2) - 2.0 * np.log(m1)
+
+    def moment_equations(vars_log):
+        p = np.exp(np.clip(vars_log[0], -12.0, 12.0))  # p = a / c > 0
+        c = np.exp(np.clip(vars_log[1], -6.0, 6.0))    # c > 0
+
+        lg0 = gammaln(p)
+        lg05 = gammaln(p + 0.5 / c)
+        lg1 = gammaln(p + 1.0 / c)
+        lg2 = gammaln(p + 2.0 / c)
+
+        log_r1 = lg1 + lg0 - 2.0 * lg05
+        log_r2 = lg2 + lg0 - 2.0 * lg1
+        return [log_r1 - log_r1_target, log_r2 - log_r2_target]
+
+    sol = root(moment_equations, x0=[0.0, 0.0], method="hybr")
+    p = np.exp(np.clip(sol.x[0], -12.0, 12.0))
+    c = np.exp(np.clip(sol.x[1], -6.0, 6.0))
+    a = p * c
+
+    log_b = c * (gammaln(p + 1.0 / c) - gammaln(p) - np.log(m1))
+    b = np.exp(log_b)
+    return float(a), float(b), float(c)
+
+
+def analytical_optimal_threshold(mellin_rv, bits=4, abc=None):
     """
     Exact analytical search for the clipping threshold alpha minimizing MSE
     via incomplete gamma functions (without empirical coefficients or calibration data).
@@ -57,9 +87,8 @@ def analytical_optimal_threshold(mellin_rv, bits=4):
     m2 = mellin_rv.moment(2)
     m4 = mellin_rv.moment(4)
 
-    # Если передан объект с известными (a, b, c), используем их напрямую; иначе восстанавливаем по моментам
-    if hasattr(mellin_rv, "a") and hasattr(mellin_rv, "b") and hasattr(mellin_rv, "c"):
-        a, b, c = mellin_rv.a, mellin_rv.b, mellin_rv.c
+    if abc is not None:
+        a, b, c = abc
     else:
         a, b, c = fit_equivalent_gengamma(m1, m2, m4)
 
