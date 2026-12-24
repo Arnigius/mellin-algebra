@@ -20,7 +20,7 @@ An algebraic framework based on the **Method of Multiplicative Characteristic Fu
 For a continuous positive random variable with PDF $W(x)$, its Multiplicative Characteristic Function is defined via the Mellin transform:
 
 $$
-A(p) = \mathcal{M}\{W\}(p) = \int_0^\infty W(x)\,x^{p-1}\,dx = \mathbb{E}[X^{p-1}]
+A(p) =  \int_0^\infty W(x)\,x^{p-1}\,dx = \mathbb{E}[X^{p-1}]
 $$
 
 For a broad class of distributions (Generalized Gamma, Nakagami, Weibull, Rayleigh, Gamma, $\chi^2$, Exponential), the MCF reduces to a unified three-parameter gamma form:
