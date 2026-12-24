@@ -134,7 +134,7 @@ def calibrate_fp8_gengamma_analytical(tensor_np: np.ndarray, use_fractional: boo
 
 
 def get_calibration_batch(batch_size: int = 16) -> torch.Tensor:
-    base = "https://googleapis.com"
+    base = "https://storage.googleapis.com"
     path = "/tensorflow/tf-keras-datasets/cifar-10-python.tar.gz"
     datasets.CIFAR10.url = base + path
 
