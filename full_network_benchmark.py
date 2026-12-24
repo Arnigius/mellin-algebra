@@ -82,18 +82,18 @@ def calibrate_histogram_mse_1d(arr: np.ndarray, num_bins: int = 2048, bits: int 
 
 
 def calibrate_gengamma_1d(arr: np.ndarray, bits: int = 4, zero_tol: float = 1e-8) -> float:
-    """Калибровка активаций по дробным моментам Меллина (m_0.5, m_1, m_2)."""
+    """Калибровка больших тензоров (активаций) по целым моментам (m_1, m_2, m_4)."""
     abs_vals = np.abs(arr).ravel()
     active_vals = abs_vals[abs_vals > zero_tol]
     if len(active_vals) < 10:
         return calibrate_minmax_1d(arr)
 
-    m05 = float(np.mean(np.sqrt(active_vals)))
     m1 = float(np.mean(active_vals))
     m2 = float(np.mean(active_vals ** 2))
+    m4 = float(np.mean(active_vals ** 4))
 
     try:
-        a, b, c = fit_equivalent_gengamma_fractional(m05, m1, m2)
+        a, b, c = fit_equivalent_gengamma(m1, m2, m4)
         if not (np.isfinite(a) and np.isfinite(b) and np.isfinite(c)) or c < 0.08:
             return calibrate_histogram_mse_1d(arr, bits=bits)
         rv = GeneralizedGammaRV(a, b, c)
@@ -152,7 +152,7 @@ def calibrate_weights_per_channel(weight_np: np.ndarray, method: str, bits: int 
                         continue
 
                     rv = GeneralizedGammaRV(a, b, c)
-                    alpha, _, _ = analytical_optimal_threshold(rv, bits=bits, abc=(a, b, c))
+                    alpha, _, _ = analytical_optimal_threshold(rv, bits=bits, abc=(a, b, c), moments=(m1, m2))
                     if not np.isfinite(alpha) or alpha <= 1e-8:
                         alphas[i] = calibrate_histogram_mse_1d(w_flat[i], num_bins=512, bits=bits)
                     else:
