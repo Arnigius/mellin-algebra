@@ -1,4 +1,4 @@
-[![Open In Colab](https://google.com)](https://google.com)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Arnigius/mellin-algebra/blob/main/demo_benchmark.ipynb)
 
 # Моментная алгебра Меллина для ИИ и обработки сигналов
 
