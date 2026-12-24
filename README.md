@@ -1,7 +1,6 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Arnigius/mellin-algebra/blob/main/demo_benchmark.ipynb)
 
 # Mellin Moment Algebra for AI & Signal Processing
-# Mellin Moment Algebra for AI & Signal Processing
 
 An algebraic framework based on the **Method of Multiplicative Characteristic Functions (MCF)** and the Mellin transform for exact analytical computation of arbitrary-order moments ($m_k$), tail probabilities, and probability density functions ($W(x)$) for products and ratios of independent random variables.
 
