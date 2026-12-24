@@ -1,5 +1,6 @@
 import copy
 import time
+import warnings
 import numpy as np
 import torch
 import torch.nn as nn
@@ -8,7 +9,11 @@ import torchvision.models as models
 import torchvision.transforms as transforms
 import torchvision.datasets as datasets
 
-from ai_quantization_demo import fit_equivalent_gengamma, analytical_optimal_threshold
+from ai_quantization_demo import (
+    fit_equivalent_gengamma,
+    fit_equivalent_gengamma_fractional,
+    analytical_optimal_threshold,
+)
 from moments import GeneralizedGammaRV
 
 # Оригинальные индексы 10 классов Imagenette внутри 1000 классов ImageNet-1K
@@ -35,7 +40,7 @@ def quantize_symmetric_int4_per_channel(tensor: torch.Tensor, alphas: np.ndarray
     return torch.round(clipped / step) * step
 
 
-# --- Калибраторы для одного 1D/ND среза (активации или один канал весов) ---
+# --- Калибраторы для 1D/ND среза (активации или один канал весов) ---
 
 def calibrate_minmax_1d(arr: np.ndarray) -> float:
     val = float(np.max(np.abs(arr)))
@@ -77,6 +82,7 @@ def calibrate_histogram_mse_1d(arr: np.ndarray, num_bins: int = 2048, bits: int 
 
 
 def calibrate_gengamma_1d(arr: np.ndarray, bits: int = 4, zero_tol: float = 1e-8) -> float:
+    """Калибровка больших тензоров (активаций) по целым моментам (m_1, m_2, m_4)."""
     abs_vals = np.abs(arr).ravel()
     active_vals = abs_vals[abs_vals > zero_tol]
     if len(active_vals) < 10:
@@ -89,8 +95,8 @@ def calibrate_gengamma_1d(arr: np.ndarray, bits: int = 4, zero_tol: float = 1e-8
     try:
         a, b, c = fit_equivalent_gengamma(m1, m2, m4)
         rv = GeneralizedGammaRV(a, b, c)
-        alpha, _, _ = analytical_optimal_threshold(rv, bits=bits)
-        if np.isnan(alpha) or alpha <= 1e-8:
+        alpha, _, _ = analytical_optimal_threshold(rv, bits=bits, abc=(a, b, c))
+        if not np.isfinite(alpha) or alpha <= 1e-8:
             return calibrate_histogram_mse_1d(arr, bits=bits)
         return float(alpha)
     except Exception:
@@ -99,9 +105,12 @@ def calibrate_gengamma_1d(arr: np.ndarray, bits: int = 4, zero_tol: float = 1e-8
 
 # --- Поканальная (per-channel) калибровка весов ---
 
-import warnings
-
 def calibrate_weights_per_channel(weight_np: np.ndarray, method: str, bits: int = 4) -> np.ndarray:
+    """
+    Возвращает вектор порогов alpha размера [out_channels].
+    Для GenGamma использует дробные моменты Меллина (m_0.5, m_1, m_2),
+    устойчивые к выбросам на малых выборках отдельных фильтров.
+    """
     out_channels = weight_np.shape[0]
     w_flat = weight_np.reshape(out_channels, -1)
     abs_w = np.abs(w_flat)
@@ -120,39 +129,34 @@ def calibrate_weights_per_channel(weight_np: np.ndarray, method: str, bits: int 
         )
 
     if method == "gengamma":
+        # Векторизованный расчет дробных моментов (m_0.5, m_1, m_2) по всем каналам сразу
+        m05_vec = np.mean(np.sqrt(abs_w), axis=1)
         m1_vec = np.mean(abs_w, axis=1)
         m2_vec = np.mean(abs_w ** 2, axis=1)
-        m4_vec = np.mean(abs_w ** 4, axis=1)
 
         alphas = np.zeros(out_channels, dtype=np.float32)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             for i in range(out_channels):
-                m1, m2, m4 = float(m1_vec[i]), float(m2_vec[i]), float(m4_vec[i])
+                m05, m1, m2 = float(m05_vec[i]), float(m1_vec[i]), float(m2_vec[i])
                 if m1 <= 1e-8 or m2 <= 1e-16:
                     alphas[i] = 1e-8
                     continue
 
-                kurtosis = m4 / (m2 ** 2)
-                # Если выборка в канале слишком мала или эксцесс экстремальный (c -> 0),
-                # избегаем переполнения gamma() и используем быстрый fallback
-                if w_flat.shape[1] < 256 or kurtosis > 40.0:
-                    alphas[i] = calibrate_aciq_laplace_1d(w_flat[i], bits=bits)
-                    continue
-
                 try:
-                    a, b, c = fit_equivalent_gengamma(m1, m2, m4)
-                    if not (np.isfinite(a) and np.isfinite(b) and np.isfinite(c)) or c < 0.15:
-                        alphas[i] = calibrate_aciq_laplace_1d(w_flat[i], bits=bits)
+                    a, b, c = fit_equivalent_gengamma_fractional(m05, m1, m2)
+                    if not (np.isfinite(a) and np.isfinite(b) and np.isfinite(c)) or c < 0.08:
+                        alphas[i] = calibrate_histogram_mse_1d(w_flat[i], num_bins=512, bits=bits)
                         continue
+
                     rv = GeneralizedGammaRV(a, b, c)
-                    alpha, _, _ = analytical_optimal_threshold(rv, bits=bits)
+                    alpha, _, _ = analytical_optimal_threshold(rv, bits=bits, abc=(a, b, c))
                     if not np.isfinite(alpha) or alpha <= 1e-8:
-                        alphas[i] = calibrate_aciq_laplace_1d(w_flat[i], bits=bits)
+                        alphas[i] = calibrate_histogram_mse_1d(w_flat[i], num_bins=512, bits=bits)
                     else:
                         alphas[i] = float(alpha)
                 except Exception:
-                    alphas[i] = calibrate_aciq_laplace_1d(w_flat[i], bits=bits)
+                    alphas[i] = calibrate_histogram_mse_1d(w_flat[i], num_bins=512, bits=bits)
         return alphas
 
     raise ValueError(f"Unknown method: {method}")
