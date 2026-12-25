@@ -31,7 +31,7 @@ $$
 Under multiplication or division of independent random variables, the composite MCF is obtained purely algebraically without convolution or logarithmic distortion, and any integer or fractional moment follows immediately at $p = k + 1$:
 
 $$
-A_Z(p) = \prod_{k=1}^n A_k(p), \qquad m_k = \mathbb{E}[Z^k] = A_Z(k + 1)
+A_Z(p) = \prod_{k=1}^n A_k(p), \qquad m_k =  A_Z(k + 1)
 $$
 
 ### 2. Exact Inverse Mellin Transform vs. Moment Projection
