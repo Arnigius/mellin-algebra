@@ -19,26 +19,25 @@ An algebraic framework based on the **Method of Multiplicative Characteristic Fu
 For a continuous positive random variable with PDF $W(x)$, its Multiplicative Characteristic Function is defined via the Mellin transform:
 
 $$
-A(S) =  \int_0^\infty W(x)x^{S-1}\,dx
+A(p) =  \int_0^\infty W(x)x^{p-1}dx
 $$
 
 For a broad class of distributions (Generalized Gamma, Nakagami, Weibull, Rayleigh, Gamma, $\chi^2$, Exponential), the MCF reduces to a unified three-parameter gamma form:
 
 $$
-A(p|s_jk) = a_jk b_jk^p-1{\Gamma(c_jk + p)} 
+A_k(p) = \frac{b_k^{-(p-1)/c_k}}{\Gamma(a_k/c_k)} \Gamma\left(\frac{a_k + p - 1}{c_k}\right) 
 $$
 
 Under multiplication or division of independent random variables, the composite MCF is obtained purely algebraically without convolution or logarithmic distortion, and any integer or fractional moment follows immediately at $p = k + 1$:
 
-$$
-A_k(p) = \frac{b_k^{-(p-1)/c_k}}{\Gamma(a_k/c_k)} \Gamma\!\left(\frac{a_k + p - 1}{c_k}\right)
+$$A_Z(p) = \prod_{k=1}^n A_k(p), \qquad m_k = \mathbb{E}[Z^k] =  A_Z(k + 1)
 $$
 
 ### 2. Exact Inverse Mellin Transform vs. Moment Projection
 Recovering the exact PDF $W(z)$ from a composite MCF requires evaluating the Mellin–Barnes contour integral:
 
 $$
-W(z) = \frac{1}{2\pi i} \int_{\gamma - i\infty}^{\gamma + i\infty} A_Z(p)\,z^{-p}\,dp
+W(z) = \frac{1}{2\pi i} \int_{\gamma - i\infty}^{\gamma + i\infty} A_Z(p)\,z^{-p}dp
 $$
 
 * **Exact Closed-Form PDF (Slater's Theorem):** For finite cascades ($n$ stages), closing the contour yields an exact analytical sum of generalized hypergeometric functions $\mathstrut_0 F_{n-1}$ (with logarithmic limit transitions for equal poles).
@@ -49,8 +48,8 @@ W(x; a, b, c) = \frac{c \cdot b^{a/c}}{\Gamma(a/c)} x^{a-1} \exp(-b x^c)
 $$
 
 On this manifold, tail probabilities $P(|X| > T) = Q(a/c, bT^c)$, quantiles, and quantization MSE integrals collapse into fast regularized incomplete gamma functions:
-* **Uniform Quantization (`INT4`):** Granular rounding noise inside $[0, \alpha]$ scales with $P(p, b\alpha^c)$, while overload clipping error on $(\alpha, \infty)$ is computed via incomplete moments $Q(p + k/c, b\alpha^c)$.
-* **Floating-Point Quantization (`FP4 E2M1`, `FP8 E4M3`):** Subnormal rounding noise near zero scales with $P(p, b x_{\text{sub}}^c)$, mantissa quantization across normal octaves scales with the incomplete second moment $m_2 \cdot [P(p + 2/c, b\alpha^c) - P(p + 2/c, b x_{\text{sub}}^c)]$, and tail clipping uses the exact same incomplete-moment overload term.
+* **Uniform Quantization (`INT4`):** Granular rounding noise inside $[0, \alpha]$ scales with $P(a/c, b\alpha^c)$, while overload clipping error on $(\alpha, \infty)$ is computed via incomplete moments $Q(a/c + k/c, b\alpha^c)$.
+* **Floating-Point Quantization (`FP4 E2M1`, `FP8 E4M3`):** Subnormal rounding noise near zero scales with $P(a/c, b x_{\text{sub}}^c)$, mantissa quantization across normal octaves scales with the incomplete second moment $m_2 \cdot [P(a/c + 2/c, b\alpha^c) - P(a/c + 2/c, b x_{\text{sub}}^c)]$, and tail clipping uses the exact same incomplete-moment overload term.
 
 ---
 
