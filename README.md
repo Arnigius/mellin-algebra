@@ -25,7 +25,7 @@ $$
 For a broad class of distributions (Generalized Gamma, Nakagami, Weibull, Rayleigh, Gamma, $\chi^2$, Exponential), the MCF reduces to a unified three-parameter gamma form:
 
 $$
-A_k(p) = \frac{b_k^{-(p-1)/c_k}}{\Gamma(a_k/c_k)} \Gamma\!\left(\frac{a_k + p - 1}{c_k}\right)
+A(p|s_jk) = a_jk b_jk^p-1{\Gamma(c_jk + p)} 
 $$
 
 Under multiplication or division of independent random variables, the composite MCF is obtained purely algebraically without convolution or logarithmic distortion, and any integer or fractional moment follows immediately at $p = k + 1$:
