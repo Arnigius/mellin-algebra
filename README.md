@@ -19,7 +19,7 @@ An algebraic framework based on the **Method of Multiplicative Characteristic Fu
 For a continuous positive random variable with PDF $W(x)$, its Multiplicative Characteristic Function is defined via the Mellin transform:
 
 $$
-A(S) =  \int_0^\infty W(x)\,x^{S-1}\,dx
+A(S) =  \int_0^\infty W(x)x^{S-1}\,dx
 $$
 
 For a broad class of distributions (Generalized Gamma, Nakagami, Weibull, Rayleigh, Gamma, $\chi^2$, Exponential), the MCF reduces to a unified three-parameter gamma form:
@@ -31,7 +31,7 @@ $$
 Under multiplication or division of independent random variables, the composite MCF is obtained purely algebraically without convolution or logarithmic distortion, and any integer or fractional moment follows immediately at $p = k + 1$:
 
 $$
-A_Z(p) = \prod_{k=1}^n A_k(p), \qquad m_k =  A_Z(k + 1)
+A_k(p) = \frac{b_k^{-(p-1)/c_k}}{\Gamma(a_k/c_k)} \Gamma\!\left(\frac{a_k + p - 1}{c_k}\right)
 $$
 
 ### 2. Exact Inverse Mellin Transform vs. Moment Projection
