@@ -2,54 +2,58 @@
 
 # Mellin Moment Algebra for AI & Signal Processing
 
-An algebraic framework based on the **Method of Multiplicative Characteristic Functions (MCF)** and the Mellin transform for exact analytical computation of arbitrary-order moments ($m_k$), tail probabilities, and probability density functions ($W(x)$) for products and ratios of independent random variables.
-
-## Why It Matters for AI Optimization & Signal Processing
-* **No Logarithmic Transformations:** Preserves the native multiplicative structure of data and operates directly on likelihood ratios without log-domain distortions or Gaussian approximations (Lyapunov's theorem).
-* **Accurate Heavy-Tail Modeling:** The three-parameter Generalized Gamma basis $(a, b, c)$ captures sub-exponential distributions of real neural network weights ($c \approx 0.35$), outperforming fixed Gaussian ($c=2$) or Laplacian ($c=1$) priors used in standard analytical quantizers.
-* **Arbitrary & Fractional Moment Selection:** Allows choosing low-order fractional moments ($m_{0.5}, m_1, m_2$) to suppress outlier variance on small per-channel weight slices, or higher-order moments ($m_1, m_2, m_4$) for large activation tensors.
-* **`O(1)` Tensor Compression & Querying (`MellinRV.from_data`):** Compresses multi-million-element tensors into just 3 MCF parameters $(a, b, c)$, enabling $O(1)$ analytical extrapolation of higher-order moments, product-cascade predictions without matrix multiplication, and exact quantile estimation without $O(N \log N)$ array sorting.
-* **Unified Analytical Calibration (INT4, FP4, FP8):** Expresses both uniform (`INT4`) and floating-point (`FP4 E2M1`, `FP8 E4M3`) quantization distortion in closed form via regularized incomplete gamma functions $P(s, x)$ and $Q(s, x)$, avoiding heavy histogram grid searches and empirical heuristics.
+An algebraic framework based on the **Method of Multiplicative Characteristic Functions (MCF)** and the Mellin transform for exact analytical computation of arbitrary-order moments ($m_k$), tail probabilities, and probability density functions $W(x)$ for products and ratios of independent random variables.
 
 ---
 
 ## Theoretical Foundation
 
+### The Core Intuition (In Plain Terms)
+Standard ML quantization tools treat a tensor as a raw, discrete pile of millions of numbers—forcing them to build heavy 2048-bin histograms, sort arrays, or run Monte Carlo simulations every time they need a clipping threshold or tail quantile.
+
+Our approach flips this workflow:
+1. **Compress to 3 Moments:** In a single pass, we compute just three scalar moments (e.g., $m_{0.5}, m_1, m_2$ or $m_1, m_2, m_4$).
+2. **Recover the Parameters $(a, b, c)$:** Using Mellin moment algebra, those three numbers uniquely determine the three shape/scale parameters $(a, b, c)$ of the underlying distribution.
+3. **Extrapolate Any Moment $m_k$ in Closed Form:** Substituting $(a, b, c)$ and $p = k + 1$ directly into $A_k(p)$ yields an explicit analytical formula for **any** higher-order or fractional moment $m_k$ (e.g., $m_4, m_6$) without re-scanning the array or suffering from sample outlier variance.
+4. **Recover the Continuous PDF & Quantization Error in $O(1)$:** With the exact PDF curve $W(x; a, b, c)$ in hand, extreme tail probabilities, quantiles, and quantization MSE (for INT4, FP4, or FP8) reduce to evaluating standard incomplete gamma functions.
+
+---
+
 ### 1. Multiplicative Characteristic Functions (MCF)
-For a continuous positive random variable with PDF $W(x)$, its Multiplicative Characteristic Function is defined via the Mellin transform:
+For a continuous positive random variable with PDF $W(x)$, its Multiplicative Characteristic Function is defined via the Mellin transform (the multiplicative analog of the Fourier transform):
 
 $$
-A(p) =  \int_0^\infty W(x)x^{p-1}dx
+A(p) = \int_0^\infty W(x)x^{p-1}dx
 $$
 
-For a broad class of distributions (Generalized Gamma, Nakagami, Weibull, Rayleigh, Gamma, $\chi^2$, Exponential), the MCF reduces to a unified three-parameter gamma form:
+For a broad family of distributions used in signal processing and neural networks (Generalized Gamma, Nakagami, Weibull, Rayleigh, Gamma, $\chi^2$, Exponential), the MCF reduces to a single unified three-parameter gamma form:
 
 $$
-A_k(p) = \frac{b_k^{-(p-1)/c_k}}{\Gamma(a_k/c_k)} \Gamma\left(\frac{a_k + p - 1}{c_k}\right) 
+A_k(p) = \frac{b_k^{-(p-1)/c_k}}{\Gamma(a_k/c_k)} \Gamma\left(\frac{a_k + p - 1}{c_k}\right)
 $$
 
-Under multiplication or division of independent random variables, the composite MCF is obtained purely algebraically without convolution or logarithmic distortion, and any integer or fractional moment follows immediately at $p = k + 1$:
+Why is this useful? Because under **multiplication or division** of independent random variables (such as weights $\times$ activations, or cascaded fading/normalization stages), the composite MCF is obtained purely algebraically without convolution or log-domain approximations, and any integer or fractional moment follows immediately at $p = k + 1$:
 
-$$A_Z(p) = \prod_{k=1}^n A_k(p), \qquad m_k = \mathbb{E}[Z^k] =  A_Z(k + 1)
+$$
+A_Z(p) = \prod_{k=1}^n A_k(p), \qquad m_k = \mathbb{E}[Z^k] = A_Z(k + 1)
 $$
 
-### 2. Exact Inverse Mellin Transform vs. Moment Projection
-Recovering the exact PDF $W(z)$ from a composite MCF requires evaluating the Mellin–Barnes contour integral:
+### 2. Analytical PDF Recovery & Moment Projection
+In exact theory, inverting a composite MCF back to the PDF $W(z)$ involves the Mellin–Barnes contour integral (which, via Slater's theorem, evaluates to generalized hypergeometric functions $\mathstrut_0 F_{n-1}$):
 
 $$
 W(z) = \frac{1}{2\pi i} \int_{\gamma - i\infty}^{\gamma + i\infty} A_Z(p)\,z^{-p}dp
 $$
 
-* **Exact Closed-Form PDF (Slater's Theorem):** For finite cascades ($n$ stages), closing the contour yields an exact analytical sum of generalized hypergeometric functions $\mathstrut_0 F_{n-1}$ (with logarithmic limit transitions for equal poles).
-* **Fast Moment Projection for High-Dimensional Neural Tensors:** When $n$ is large (e.g., matrix dimensions 2048–4096 in deep neural networks), evaluating $\mathstrut_0 F_{n-1}$ directly is computationally expensive. Instead, we extract three exact moments from $A_Z(p)$ (or directly from empirical tensor data) and project the distribution onto an equivalent single-term Generalized Gamma manifold ($n=1$, where $\mathstrut_0 F_0(-;-;-bx^c) = e^{-bx^c}$):
+For high-dimensional neural tensors ($n$ in the thousands), evaluating $\mathstrut_0 F_{n-1}$ directly is unnecessary. Instead, we extract three exact moments from $A_Z(p)$ (or directly from non-zero tensor elements) and project the distribution onto an equivalent single-term **Generalized Gamma PDF** ($n=1$, where $\mathstrut_0 F_0(-;-;-bx^c) = e^{-bx^c}$):
 
 $$
 W(x; a, b, c) = \frac{c \cdot b^{a/c}}{\Gamma(a/c)} x^{a-1} \exp(-b x^c)
 $$
 
-On this manifold, tail probabilities $P(|X| > T) = Q(a/c, bT^c)$, quantiles, and quantization MSE integrals collapse into fast regularized incomplete gamma functions:
+With this closed-form PDF in hand, tail probabilities $P(|X| > T) = Q(a/c, bT^c)$, quantiles, and quantization MSE integrals collapse into fast, built-in incomplete gamma functions (`scipy.special.gammainc` / `gammaincc`):
 * **Uniform Quantization (`INT4`):** Granular rounding noise inside $[0, \alpha]$ scales with $P(a/c, b\alpha^c)$, while overload clipping error on $(\alpha, \infty)$ is computed via incomplete moments $Q(a/c + k/c, b\alpha^c)$.
-* **Floating-Point Quantization (`FP4 E2M1`, `FP8 E4M3`):** Subnormal rounding noise near zero scales with $P(a/c, b x_{\text{sub}}^c)$, mantissa quantization across normal octaves scales with the incomplete second moment $m_2 \cdot [P(a/c + 2/c, b\alpha^c) - P(a/c + 2/c, b x_{\text{sub}}^c)]$, and tail clipping uses the exact same incomplete-moment overload term.
+* **Floating-Point Quantization (`FP4 E2M1`, `FP8 E4M3`):** Subnormal rounding noise near zero scales with $P(a/c, b x_{\text{sub}}^c)$, logarithmic mantissa noise across normal octaves scales with the incomplete second moment $m_2 \cdot [P(a/c + 2/c, b\alpha^c) - P(a/c + 2/c, b x_{\text{sub}}^c)]$, and tail clipping uses the exact same incomplete-moment overload term.
 
 ---
 
@@ -70,8 +74,8 @@ All benchmarks are self-contained and executed on **CPU (single-process NumPy/Sc
 * **Findings:** Due to the narrow dynamic range of FP4 E2M1, naive `AbsMax` pushes normal weights into coarse subnormal levels, while `Percentile 99.0%` over-clips the heavy tail. Our analytical threshold reduces layer output MSE by **~3x vs. `AbsMax`** and **~2x vs. `Percentile 99.0%`**, running **~2.6x faster** than histogram search (with a minor MSE trade-off vs. exhaustive histogram bins).
 
 ### 4. [Synthetic Layer] Floating-Point FP8 (E4M3) Linear Layer with Emergent Outliers (`fp8_layer_benchmark.py`)
-* **Setup:** Synthetic `Linear(2048 -> 2048)` layer quantized in **FP8 E4M3** (`max = 448.0`, `per-tensor`) with heavy-tailed weights ($c \approx 0.38$) and bimodal activations (Gaussian core $\sigma \approx 0.08$ + 0.05% sparse emergent outliers up to $\sim 120$).
-* **Findings:** Illustrates both the robustness and the boundary of unimodal moment projection. Because FP8 E4M3 has a wide dynamic range, simple `AbsMax` is optimal here (`MSE = 0.0108`). Projecting a bimodal mixture onto a single unimodal Generalized Gamma slightly overestimates $\alpha_X$ (`131.4` vs `119.5`), achieving near-optimal accuracy (`MSE = 0.0112`, `Cosine Sim = 0.9994`) while completely avoiding the catastrophic clipping failure of `Percentile 99.95%` (`MSE = 2.644`).
+* **Setup:** Synthetic `Linear(2048 -> 2048)` layer quantized in **FP8 E4M3** (`max = 448.0`, `per-tensor`) with heavy-tailed weights ($c \approx 0.38$) and dense bimodal activations (`0.0%` sparsity, Gaussian core $\sigma \approx 0.08$ + `0.05%` sparse emergent outliers up to $\sim 120$).
+* **Findings:** Illustrates both the robustness and the boundary of unimodal moment projection. Because FP8 E4M3 has a wide dynamic range, simple `AbsMax` (`MSE = 0.0104`) and 2048-bin histogram search (`MSE = 0.0097`) perform best here. Projecting a dense bimodal mixture onto a single unimodal Generalized Gamma slightly overestimates $\alpha_X$ (`131.6` vs `119.7`), achieving near-optimal accuracy (`MSE = 0.0113`, `Cosine Sim = 0.9993`) **~3.1x faster** than histogram search while completely avoiding the catastrophic clipping collapse of `Percentile 99.95%` (`MSE = 7.454`, `Cosine Sim = 0.122`).
 
 ### 5. [Synthetic Cascade] Uncertainty Propagation in Deep Multiplicative Cascades (`uncertainty_propagation.py`)
 * **Setup:** Closed-form estimation of output mean, variance, and tail kurtosis ($m_4/m_2^2$) across a 5-stage stochastic cascade $Y_i = (Y_{i-1} \cdot W_i) / N_i$ involving repeated division by random normalization factors (modeling cascaded wireless channels / noisy gain stages).
