@@ -55,35 +55,35 @@ On this manifold, tail probabilities $P(|X| > T) = Q(a/c, bT^c)$, quantiles, and
 
 ## Experimental Benchmarks (Reproducible Suite)
 
-All benchmarks are self-contained and can be executed directly in the sequence below to inspect exact metrics on your hardware.
+All benchmarks are self-contained and executed on **CPU (single-process NumPy/SciPy + PyTorch)** to measure pure algorithmic overhead without GPU kernel launch noise. Benchmarks **1–3** evaluate pretrained neural network weights and real image activations, while benchmarks **4–7** isolate controlled synthetic edge cases and analytical cascade identities.
 
-### 1. Layer-Wise INT4 Quantization on Real ResNet-18 (`honest_layer_benchmark.py`)
-* **What it tests:** Symmetric INT4 post-training quantization (`W4A4`) on a real convolutional layer (`layer3[0].conv1`) of a pretrained `ResNet-18` using real post-ReLU activations (~50% sparsity). Weights are calibrated 100% data-free, and activations via one-pass statistics.
-* **Key advantage:** Because real neural network weights exhibit heavy sub-exponential tails ($c \approx 0.35$), fixed-prior methods like ACIQ (Laplace prior, $c=1$) severely over-clip outliers, resulting in **~1.7x higher layer output MSE**. Our adaptive 3-parameter basis achieves the **lowest output MSE** and **highest cosine similarity**, beating even the 2048-bin histogram search while running noticeably faster.
+### 1. [Real Model: ResNet-18] Layer-Wise INT4 Quantization (`honest_layer_benchmark.py`)
+* **Setup:** Symmetric `per-tensor` INT4 post-training quantization (`W4A4`) on `layer3[0].conv1` of a pretrained `ResNet-18` using real post-ReLU activations (~50.8% sparsity). Both `ACIQ` and `GenGamma` filter structural zeros ($|x| \le 10^{-8}$) for a fair comparison.
+* **Findings:** Real neural network weights exhibit heavy sub-exponential tails ($c \approx 0.35$). Fixed-prior `ACIQ` (Laplace prior, $c=1$) underestimates the tail and over-clips weights, yielding higher layer output MSE (`0.0101` vs. `0.0095`). Our adaptive 3-parameter basis closely matches or outperforms a 2048-bin histogram search while running faster without building histograms.
 
-### 2. Full-Network Per-Channel & Mixed-Precision INT4 PTQ (`full_network_benchmark.py`)
-* **What it tests:** Zero-shot post-training quantization of `ResNet-18` across all 1000 ImageNet-1K classes (Imagenette validation subset) using realistic **per-channel weight quantization** and **per-tensor activation quantization** (calibrated on just 16 unlabeled images, without fine-tuning or QAT). Evaluates both extreme all-layer INT4 (all 21 layers) and standard mixed-precision INT4 (19 hidden layers in INT4 + `conv1`/`fc` in FP32).
-* **Key advantage:** Fixed-prior baselines (`MinMax`, `ACIQ`) collapse under strict 4-bit quantization (dropping to single-digit Top-1 accuracy). By fitting per-channel weight filters with low-variance fractional Mellin moments ($m_{0.5}, m_1, m_2$) and activations with ($m_1, m_2, m_4$), our analytical calibrator matches or outperforms 2048-bin histogram MSE in extreme all-layer INT4 accuracy and logits cosine similarity while calibrating **~7–8x faster on CPU**.
+### 2. [Real Model: ResNet-18] Full-Network Per-Channel & Mixed-Precision INT4 PTQ (`full_network_benchmark.py`)
+* **Setup:** Zero-shot post-training quantization of `ResNet-18` evaluated on ImageNet-1K classes (Imagenette validation subset) using `per-channel` weight quantization and `per-tensor` activation quantization (calibrated on 16 unlabeled images). Evaluates both all-layer INT4 (21 layers) and mixed-precision INT4 (19 hidden layers in INT4 + `conv1`/`fc` in FP32). Includes explicit solver diagnostics reporting histogram fallback frequency (`0.60%` of slices).
+* **Findings:** Fitting per-channel weight filters via low-variance fractional moments ($m_{0.5}, m_1, m_2$) outperforms non-zero `ACIQ` by **+11% to +19.5% Top-1 accuracy** and matches 2048-bin histogram MSE while calibrating **~6x faster on CPU**.
 
-### 3. Floating-Point FP4 (E2M1 / Blackwell) Layer Quantization (`fp4_layer_benchmark.py`)
-* **What it tests:** Quantization of a real `ResNet-18` layer into the 4-bit floating-point **FP4 E2M1** format (`max = 6.0`, 2 exponent bits, 1 mantissa bit), comparing our incomplete-moment floating-point MSE objective against `AbsMax`, `Percentile 99.0%`, and `2048-bin Histogram MSE`.
-* **Key advantage:** Due to the narrow dynamic range of FP4 E2M1, naive `AbsMax` compresses normal weights into coarse subnormal levels, while heuristic percentiles over-clip the heavy tail. Our analytical threshold reduces layer output MSE by **~3x compared to `AbsMax`** and **~2x compared to `Percentile`**, while running **~2.7x faster** than histogram search.
+### 3. [Real Model: ResNet-18] Floating-Point FP4 (E2M1 / Blackwell) Layer Quantization (`fp4_layer_benchmark.py`)
+* **Setup:** Quantization of `ResNet-18` (`layer3[0].conv1`, `per-tensor`) into **FP4 E2M1** (`max = 6.0`, 2 exponent bits, 1 mantissa bit), comparing our incomplete-moment floating-point MSE objective against `AbsMax`, `Percentile 99.0%`, and `2048-bin Histogram MSE`.
+* **Findings:** Due to the narrow dynamic range of FP4 E2M1, naive `AbsMax` pushes normal weights into coarse subnormal levels, while `Percentile 99.0%` over-clips the heavy tail. Our analytical threshold reduces layer output MSE by **~3x vs. `AbsMax`** and **~2x vs. `Percentile 99.0%`**, running **~2.6x faster** than histogram search (with a minor MSE trade-off vs. exhaustive histogram bins).
 
-### 4. Floating-Point FP8 (E4M3) Transformer/LLM Layer with Outliers (`fp8_layer_benchmark.py`)
-* **What it tests:** Quantization of a `Linear(2048 -> 2048)` Transformer/LLM layer into **FP8 E4M3** (`max = 448.0`) in the presence of heavy-tailed weights ($c \approx 0.38$) and rare emergent activation outliers (~0.05% spikes >1000x larger than core standard deviation).
-* **Key advantage:** Demonstrates that the exact same Mellin incomplete-gamma formulation seamlessly handles logarithmic floating-point grids: unlike blind percentile clipping (which destroys layer accuracy by **>200x** when rare high-energy outliers are truncated), our analytical model automatically preserves high-energy outliers while calibrating **~2.2x faster** than a 2048-bin histogram.
+### 4. [Synthetic Layer] Floating-Point FP8 (E4M3) Linear Layer with Emergent Outliers (`fp8_layer_benchmark.py`)
+* **Setup:** Synthetic `Linear(2048 -> 2048)` layer quantized in **FP8 E4M3** (`max = 448.0`, `per-tensor`) with heavy-tailed weights ($c \approx 0.38$) and bimodal activations (Gaussian core $\sigma \approx 0.08$ + 0.05% sparse emergent outliers up to $\sim 120$).
+* **Findings:** Illustrates both the robustness and the boundary of unimodal moment projection. Because FP8 E4M3 has a wide dynamic range, simple `AbsMax` is optimal here (`MSE = 0.0108`). Projecting a bimodal mixture onto a single unimodal Generalized Gamma slightly overestimates $\alpha_X$ (`131.4` vs `119.5`), achieving near-optimal accuracy (`MSE = 0.0112`, `Cosine Sim = 0.9994`) while completely avoiding the catastrophic clipping failure of `Percentile 99.95%` (`MSE = 2.644`).
 
-### 5. Uncertainty Propagation in Deep Multiplicative Cascades (`uncertainty_propagation.py`)
-* **What it tests:** Closed-form estimation of output mean, variance, and tail kurtosis ($m_4/m_2^2$) across a 5-stage stochastic cascade $Y_i = (Y_{i-1} \cdot W_i) / N_i$ involving repeated division by random normalization factors.
-* **Key advantage:** Repeated division induces heavy Inverse-Gamma tails. Even **5,000,000 Monte Carlo passes** take several seconds and still systematically underestimate true tail kurtosis due to slow tail convergence, whereas Mellin algebra yields the **exact closed-form solution in a single pass (~15,000–30,000x faster)** with zero sampling variance.
+### 5. [Synthetic Cascade] Uncertainty Propagation in Deep Multiplicative Cascades (`uncertainty_propagation.py`)
+* **Setup:** Closed-form estimation of output mean, variance, and tail kurtosis ($m_4/m_2^2$) across a 5-stage stochastic cascade $Y_i = (Y_{i-1} \cdot W_i) / N_i$ involving repeated division by random normalization factors (modeling cascaded wireless channels / noisy gain stages).
+* **Findings:** Repeated division induces heavy Inverse-Gamma tails. Even **5,000,000 Monte Carlo passes** take ~2.5 seconds and still systematically underestimate true tail kurtosis (`75.59` vs. exact `84.27`) due to slow tail convergence, whereas Mellin algebra yields the **exact closed-form solution in a single pass (~20,000x faster)** with zero sampling variance.
 
-### 6. Exact Analytical Moments, Data-Driven MCF Fitting & `O(1)` Quantiles (`moments.py`)
-* **What it tests:** Symbolic-matrix computation of integer and fractional moments ($m_{0.5}, m_1, m_2, m_4$) for products and ratios of classical distributions (Nakagami, Weibull, $\chi^2$), as well as empirical tensor compression via `MellinRV.from_data()` to extrapolate higher-order moments ($m_6$), predict product-layer moments ($W \cdot X$), and compute `99.99%` quantiles in $O(1)$ without sorting.
-* **Key advantage:** Replaces numerical integration, Monte Carlo sampling, and $O(N \log N)$ array sorting with exact gamma-ratio arithmetic, delivering **hundreds of times speedup**.
+### 6. [Synthetic / Analytical] Exact Moments, Data-Driven MCF Fitting & `O(1)` Quantiles (`moments.py`)
+* **Setup:** Symbolic-matrix computation of integer and fractional moments ($m_{0.5}, m_1, m_2, m_4$) for products and ratios of classical distributions (Nakagami, Weibull, $\chi^2$), plus empirical tensor compression via `MellinRV.from_data()` to extrapolate $m_6$, predict product-layer moments ($W \cdot X$), and compute `99.99%` quantiles in $O(1)$.
+* **Findings:** Replaces numerical integration, Monte Carlo sampling, and $O(N \log N)$ array sorting with closed-form gamma-ratio arithmetic.
 
-### 7. Synthetic Multiplicative Gating Quantization (`ai_quantization_demo.py`)
-* **What it tests:** Data-free INT4 clipping threshold optimization for an element-wise product $W \cdot X$ of two Generalized Gamma distributions compared against a 200,000-sample brute-force grid search.
-* **Key advantage:** Achieves virtually identical quantization MSE while running **hundreds of times faster** without generating or storing intermediate product tensors.
+### 7. [Synthetic / Analytical] Multiplicative Gating Quantization (`ai_quantization_demo.py`)
+* **Setup:** Compares analytical threshold optimization (both from known Mellin priors and from 1-pass empirical moments) against a 2048-bin histogram search and a 200,000-sample brute-force grid search for an element-wise product $W \cdot X$.
+* **Findings:** Demonstrates that once scalar moments are collected in a single $O(N)$ pass, the analytical solver finds the optimal threshold in sub-millisecond $O(1)$ time without storing intermediate product arrays.
 
 ---
 
