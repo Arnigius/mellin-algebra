@@ -14,7 +14,7 @@ from moments import GeneralizedGammaRV
 
 
 def quantize_symmetric_int4(tensor: torch.Tensor, alpha: float) -> torch.Tensor:
-    """Честное симметричное INT4 квантование (диапазон [-7, 7], 15 уровней)."""
+    """Симметричное INT4 квантование (диапазон [-7, 7], 15 уровней)."""
     levels = 7.0
     step = alpha / levels
     clipped = torch.clamp(tensor, -alpha, alpha)
@@ -25,9 +25,16 @@ def calibrate_minmax(tensor_np: np.ndarray) -> float:
     return float(np.max(np.abs(tensor_np)))
 
 
-def calibrate_aciq_laplace(tensor_np: np.ndarray, bits: int = 4) -> float:
-    """Классический ACIQ для распределения Лапласа (Banner et al., 2019)."""
-    b_scale = np.mean(np.abs(tensor_np))
+def calibrate_aciq_laplace(tensor_np: np.ndarray, bits: int = 4, zero_tol: float = 1e-8) -> float:
+    """
+    Классический ACIQ для распределения Лапласа (Banner et al., 2019).
+    Фильтрует структурные нули (после ReLU), чтобы обеспечить честное сравнение.
+    """
+    abs_vals = np.abs(tensor_np).ravel()
+    active_vals = abs_vals[abs_vals > zero_tol]
+    if len(active_vals) == 0:
+        return 1e-8
+    b_scale = float(np.mean(active_vals))
     aciq_mult = {2: 2.83, 3: 3.89, 4: 5.03, 8: 9.89}.get(bits, 5.03)
     return float(aciq_mult * b_scale)
 
@@ -79,8 +86,7 @@ def calibrate_gengamma_analytical(tensor_np: np.ndarray, bits: int = 4, zero_tol
 
 
 def get_calibration_batch(batch_size: int = 16) -> torch.Tensor:
-    """Загружает реальные изображения (CIFAR-10 -> 224x224) через быстрое CDN-зеркало."""
-    # Собираем полный путь к зеркалу, чтобы ссылка не обрезалась при передаче
+    """Загружает реальные изображения (CIFAR-10 -> 224x224) через CDN-зеркало."""
     base = "https://storage.googleapis.com"
     path = "/tensorflow/tf-keras-datasets/cifar-10-python.tar.gz"
     datasets.CIFAR10.url = base + path
@@ -100,7 +106,7 @@ if __name__ == "__main__":
     torch.manual_seed(42)
     np.random.seed(42)
 
-    print("=== HONEST LAYER-WISE INT4 BENCHMARK ON REAL RESNET-18 ===\n")
+    print("=== LAYER-WISE INT4 BENCHMARK ON REAL RESNET-18 ===\n")
 
     model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
     model.eval()
@@ -127,7 +133,8 @@ if __name__ == "__main__":
     x_np = x_fp32.numpy()
 
     print(f"Layer: layer3[0].conv1 | Weights shape: {tuple(w_fp32.shape)} | Input shape: {tuple(x_fp32.shape)}")
-    print(f"Sparsity (zeros in post-ReLU input X): {np.mean(np.abs(x_np) <= 1e-8) * 100:.1f}%\n")
+    print(f"Sparsity (zeros in post-ReLU input X): {np.mean(np.abs(x_np) <= 1e-8) * 100:.1f}%")
+    print("Note: Both ACIQ and GenGamma filter structural zeros (|x| <= 1e-8) for fair comparison.\n")
 
     methods = {}
 
@@ -141,7 +148,7 @@ if __name__ == "__main__":
     aw_aciq = calibrate_aciq_laplace(w_np, bits=4)
     ax_aciq = calibrate_aciq_laplace(x_np, bits=4)
     t_aciq = (time.perf_counter() - t0) * 1000
-    methods["ACIQ (Laplace prior)"] = (aw_aciq, ax_aciq, t_aciq)
+    methods["ACIQ (Laplace, non-zero)"] = (aw_aciq, ax_aciq, t_aciq)
 
     t0 = time.perf_counter()
     aw_hist = calibrate_histogram_mse(w_np, num_bins=2048, bits=4)
@@ -155,7 +162,7 @@ if __name__ == "__main__":
     t_gg = (time.perf_counter() - t0) * 1000
     methods["GenGamma Analytical (Ours)"] = (aw_gg, ax_gg, t_gg)
 
-    print(f"Fitted GenGamma Weights (W):     a={w_abc[0]:.3f}, b={w_abc[1]:.3f}, c={w_abc[2]:.3f} (heavy-tailed!)")
+    print(f"Fitted GenGamma Weights (W):     a={w_abc[0]:.3f}, b={w_abc[1]:.3f}, c={w_abc[2]:.3f} (heavy-tailed)")
     print(f"Fitted GenGamma Activations (X): a={x_abc[0]:.3f}, b={x_abc[1]:.3f}, c={x_abc[2]:.3f}\n")
 
     header = (
