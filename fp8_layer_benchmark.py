@@ -9,7 +9,6 @@ from ai_quantization_demo import fit_equivalent_gengamma, fit_equivalent_gengamm
 
 FP8_E4M3_MAX = 448.0  # Максимальное нормальное число в формате NVIDIA FP8 E4M3
 
-
 def quantize_fp8_e4m3_exact(tensor: torch.Tensor, alpha: float) -> torch.Tensor:
     """
     Точная побитовая симуляция формата FP8 E4M3 (1 знак, 4 экспонента, 3 мантисса, bias=7)
@@ -26,7 +25,6 @@ def quantize_fp8_e4m3_exact(tensor: torch.Tensor, alpha: float) -> torch.Tensor:
 
     return q_scaled / scale
 
-
 def fp8_quantize_np(arr: np.ndarray, alpha: float) -> np.ndarray:
     """Векторизованная симуляция FP8 E4M3 на NumPy (для поиска по гистограмме)."""
     alpha = max(float(alpha), 1e-8)
@@ -37,15 +35,12 @@ def fp8_quantize_np(arr: np.ndarray, alpha: float) -> np.ndarray:
     step = np.power(2.0, exp - 3.0)
     return (np.round(scaled / step) * step) / scale
 
-
 def calibrate_fp8_absmax(tensor_np: np.ndarray) -> float:
     return float(np.max(np.abs(tensor_np)))
-
 
 def calibrate_fp8_percentile(tensor_np: np.ndarray, pct: float = 99.95) -> float:
     """Стандартная эвристика отсечения по процентилю."""
     return float(np.percentile(np.abs(tensor_np), pct))
-
 
 def calibrate_fp8_histogram_mse(tensor_np: np.ndarray, num_bins: int = 2048) -> float:
     """Перебор порога alpha по 2048-биновой гистограмме с симуляцией сетки FP8 E4M3."""
@@ -75,7 +70,6 @@ def calibrate_fp8_histogram_mse(tensor_np: np.ndarray, num_bins: int = 2048) -> 
             best_alpha = alpha
 
     return float(best_alpha)
-
 
 def calibrate_fp8_gengamma_analytical(
     tensor_np: np.ndarray, use_fractional: bool = False, zero_tol: float = 1e-8
@@ -126,28 +120,26 @@ def calibrate_fp8_gengamma_analytical(
     )
     return float(res.x)
 
-
 def generate_llm_layer_tensors(batch_tokens: int = 256, hidden_dim: int = 2048):
     """
-    Генерирует синтетические веса и активации Linear-слоя с выбросами:
+    Генерирует синтетические веса и плотные активации Linear-слоя трансформера (после SiLU/GELU):
     - Веса W: унимодальное распределение с тяжелым хвостом (c ~ 0.38)
-    - Активации X: бимодальная смесь (гауссово ядро + 0.05% экстремальных выбросов)
+    - Активации X: плотное гауссово ядро (без точных нулей) + 0.05% экстремальных выбросов
     """
     signs_w = np.random.choice([-1.0, 1.0], size=(hidden_dim, hidden_dim))
     mag_w = (np.random.gamma(shape=3.2 / 0.38, scale=1.0 / 38.0, size=(hidden_dim, hidden_dim))) ** (1.0 / 0.38)
     w_np = (signs_w * mag_w).astype(np.float32)
 
+    # Плотное ядро без искусственного зануления (характерно для SiLU / GELU / RMSNorm)
     x_np = np.random.normal(loc=0.0, scale=0.08, size=(batch_tokens, hidden_dim)).astype(np.float32)
-    mask_zero = np.random.rand(batch_tokens, hidden_dim) < 0.35
-    x_np[mask_zero] = 0.0
 
+    # Добавляем 0.05% редких выбросов (амплитуда 45..120)
     outlier_mask = np.random.rand(batch_tokens, hidden_dim) < 0.0005
     num_outliers = int(np.sum(outlier_mask))
     outlier_vals = np.random.choice([-1.0, 1.0], size=num_outliers) * np.random.uniform(45.0, 120.0, size=num_outliers)
     x_np[outlier_mask] = outlier_vals.astype(np.float32)
 
     return torch.from_numpy(w_np), torch.from_numpy(x_np)
-
 
 if __name__ == "__main__":
     torch.manual_seed(42)
@@ -162,7 +154,7 @@ if __name__ == "__main__":
     x_np = x_fp32.numpy()
 
     print(f"Layer: Linear(2048 -> 2048, per-tensor) | Format: FP8 E4M3 (max=448.0)")
-    print(f"Activations X -> Core std: ~0.08 | Max Outlier: {np.max(np.abs(x_np)):.2f} | Sparsity: {np.mean(x_np == 0) * 100:.1f}%\n")
+    print(f"Activations X -> Dense Core std: ~0.08 | Max Outlier: {np.max(np.abs(x_np)):.2f} | Sparsity: {np.mean(x_np == 0) * 100:.1f}%\n")
 
     methods = {}
 
@@ -219,7 +211,7 @@ if __name__ == "__main__":
         )
 
     print("\nMETHODOLOGICAL NOTE:")
-    print("- Because FP8 E4M3 has a wide dynamic range (max=448), AbsMax is optimal here (MSE=0.010785).")
-    print("- Fitting a single unimodal GenGamma to a bimodal mixture (core + 0.05% outliers) slightly")
-    print("  overestimates alpha_X (131.4 vs 119.5), yielding near-optimal MSE (0.011188) while")
-    print("  avoiding the catastrophic clipping failure of Percentile 99.95% (MSE=2.644).")
+    print("- Because FP8 E4M3 has a wide dynamic range (max=448), AbsMax is optimal here.")
+    print("- Fitting a single unimodal GenGamma to a dense bimodal mixture (core + 0.05% outliers)")
+    print("  slightly overestimates alpha_X, yielding near-optimal MSE while avoiding the")
+    print("  catastrophic clipping failure of Percentile 99.95%.")
