@@ -19,6 +19,9 @@ from moments import GeneralizedGammaRV
 # Оригинальные индексы 10 классов Imagenette внутри 1000 классов ImageNet-1K
 IMAGENETTE_TO_IMAGENET_IDX = [0, 217, 482, 491, 497, 566, 569, 571, 574, 701]
 
+# Счетчик срабатываний резервного переключения на гистограмму (для полной прозрачности)
+FALLBACK_STATS = {"total_calls": 0, "fallbacks": 0}
+
 
 def quantize_symmetric_int4_per_tensor(tensor: torch.Tensor, alpha: float) -> torch.Tensor:
     """Симметричное INT4 квантование (per-tensor, для активаций)."""
@@ -47,8 +50,13 @@ def calibrate_minmax_1d(arr: np.ndarray) -> float:
     return val if val > 1e-8 else 1e-8
 
 
-def calibrate_aciq_laplace_1d(arr: np.ndarray, bits: int = 4) -> float:
-    b_scale = float(np.mean(np.abs(arr)))
+def calibrate_aciq_laplace_1d(arr: np.ndarray, bits: int = 4, zero_tol: float = 1e-8) -> float:
+    """Классический ACIQ с фильтрацией нулей (после ReLU) для честного сравнения."""
+    abs_vals = np.abs(arr).ravel()
+    active_vals = abs_vals[abs_vals > zero_tol]
+    if len(active_vals) == 0:
+        return 1e-8
+    b_scale = float(np.mean(active_vals))
     aciq_mult = {2: 2.83, 3: 3.89, 4: 5.03, 8: 9.89}.get(bits, 5.03)
     val = aciq_mult * b_scale
     return val if val > 1e-8 else 1e-8
@@ -83,6 +91,7 @@ def calibrate_histogram_mse_1d(arr: np.ndarray, num_bins: int = 2048, bits: int 
 
 def calibrate_gengamma_1d(arr: np.ndarray, bits: int = 4, zero_tol: float = 1e-8) -> float:
     """Калибровка больших тензоров (активаций) по целым моментам (m_1, m_2, m_4)."""
+    FALLBACK_STATS["total_calls"] += 1
     abs_vals = np.abs(arr).ravel()
     active_vals = abs_vals[abs_vals > zero_tol]
     if len(active_vals) < 10:
@@ -95,13 +104,16 @@ def calibrate_gengamma_1d(arr: np.ndarray, bits: int = 4, zero_tol: float = 1e-8
     try:
         a, b, c = fit_equivalent_gengamma(m1, m2, m4)
         if not (np.isfinite(a) and np.isfinite(b) and np.isfinite(c)) or c < 0.08:
+            FALLBACK_STATS["fallbacks"] += 1
             return calibrate_histogram_mse_1d(arr, bits=bits)
         rv = GeneralizedGammaRV(a, b, c)
         alpha, _, _ = analytical_optimal_threshold(rv, bits=bits, abc=(a, b, c), moments=(m1, m2))
         if not np.isfinite(alpha) or alpha <= 1e-8:
+            FALLBACK_STATS["fallbacks"] += 1
             return calibrate_histogram_mse_1d(arr, bits=bits)
         return float(alpha)
     except Exception:
+        FALLBACK_STATS["fallbacks"] += 1
         return calibrate_histogram_mse_1d(arr, bits=bits)
 
 
@@ -131,7 +143,6 @@ def calibrate_weights_per_channel(weight_np: np.ndarray, method: str, bits: int 
         )
 
     if method == "gengamma":
-        # Векторизованный расчет дробных моментов (m_0.5, m_1, m_2) по всем каналам сразу
         m05_vec = np.mean(np.sqrt(abs_w), axis=1)
         m1_vec = np.mean(abs_w, axis=1)
         m2_vec = np.mean(abs_w ** 2, axis=1)
@@ -140,6 +151,7 @@ def calibrate_weights_per_channel(weight_np: np.ndarray, method: str, bits: int 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             for i in range(out_channels):
+                FALLBACK_STATS["total_calls"] += 1
                 m05, m1, m2 = float(m05_vec[i]), float(m1_vec[i]), float(m2_vec[i])
                 if m1 <= 1e-8 or m2 <= 1e-16:
                     alphas[i] = 1e-8
@@ -148,16 +160,19 @@ def calibrate_weights_per_channel(weight_np: np.ndarray, method: str, bits: int 
                 try:
                     a, b, c = fit_equivalent_gengamma_fractional(m05, m1, m2)
                     if not (np.isfinite(a) and np.isfinite(b) and np.isfinite(c)) or c < 0.08:
+                        FALLBACK_STATS["fallbacks"] += 1
                         alphas[i] = calibrate_histogram_mse_1d(w_flat[i], num_bins=512, bits=bits)
                         continue
 
                     rv = GeneralizedGammaRV(a, b, c)
                     alpha, _, _ = analytical_optimal_threshold(rv, bits=bits, abc=(a, b, c), moments=(m1, m2))
                     if not np.isfinite(alpha) or alpha <= 1e-8:
+                        FALLBACK_STATS["fallbacks"] += 1
                         alphas[i] = calibrate_histogram_mse_1d(w_flat[i], num_bins=512, bits=bits)
                     else:
                         alphas[i] = float(alpha)
                 except Exception:
+                    FALLBACK_STATS["fallbacks"] += 1
                     alphas[i] = calibrate_histogram_mse_1d(w_flat[i], num_bins=512, bits=bits)
         return alphas
 
@@ -308,7 +323,7 @@ if __name__ == "__main__":
 
     calibrators = {
         "MinMax (AbsMax)": ("minmax", calibrate_minmax_1d),
-        "ACIQ (Laplace prior)": ("aciq", lambda x: calibrate_aciq_laplace_1d(x, bits=4)),
+        "ACIQ (Laplace, non-zero)": ("aciq", lambda x: calibrate_aciq_laplace_1d(x, bits=4)),
         "Histogram MSE (2048 bins)": ("hist", lambda x: calibrate_histogram_mse_1d(x, num_bins=2048, bits=4)),
         "GenGamma Analytical (Ours)": ("gengamma", lambda x: calibrate_gengamma_1d(x, bits=4)),
     }
@@ -346,3 +361,9 @@ if __name__ == "__main__":
         results_mixed.append((method_name, top1, top5, cos_sim, calib_times[method_name]))
 
     print_benchmark_table("Mixed PTQ (19 INT4 + conv1/fc)", fp32_top1, fp32_top5, results_mixed)
+
+    fb_pct = 100.0 * FALLBACK_STATS["fallbacks"] / max(FALLBACK_STATS["total_calls"], 1)
+    print(
+        f"Solver Diagnostics: Histogram fallback triggered on "
+        f"{FALLBACK_STATS['fallbacks']}/{FALLBACK_STATS['total_calls']} slices ({fb_pct:.2f}%)."
+    )
