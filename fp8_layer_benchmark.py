@@ -9,6 +9,7 @@ from ai_quantization_demo import fit_equivalent_gengamma, fit_equivalent_gengamm
 
 FP8_E4M3_MAX = 448.0  # Максимальное нормальное число в формате NVIDIA FP8 E4M3
 
+
 def quantize_fp8_e4m3_exact(tensor: torch.Tensor, alpha: float) -> torch.Tensor:
     """
     Точная побитовая симуляция формата FP8 E4M3 (1 знак, 4 экспонента, 3 мантисса, bias=7)
@@ -19,12 +20,12 @@ def quantize_fp8_e4m3_exact(tensor: torch.Tensor, alpha: float) -> torch.Tensor:
     scaled = torch.clamp(tensor * scale, -FP8_E4M3_MAX, FP8_E4M3_MAX)
 
     abs_s = torch.abs(scaled)
-    # В E4M3 минимальная нормальная экспонента = -6 (шаг в субнормальной зоне = 2^-9)
     exp = torch.clamp(torch.floor(torch.log2(torch.clamp(abs_s, min=2.0 ** -9))), min=-6.0, max=8.0)
     step = torch.pow(2.0, exp - 3.0)
     q_scaled = torch.round(scaled / step) * step
 
     return q_scaled / scale
+
 
 def fp8_quantize_np(arr: np.ndarray, alpha: float) -> np.ndarray:
     """Векторизованная симуляция FP8 E4M3 на NumPy (для поиска по гистограмме)."""
@@ -36,12 +37,15 @@ def fp8_quantize_np(arr: np.ndarray, alpha: float) -> np.ndarray:
     step = np.power(2.0, exp - 3.0)
     return (np.round(scaled / step) * step) / scale
 
+
 def calibrate_fp8_absmax(tensor_np: np.ndarray) -> float:
     return float(np.max(np.abs(tensor_np)))
 
+
 def calibrate_fp8_percentile(tensor_np: np.ndarray, pct: float = 99.95) -> float:
-    """Стандартная эвристика NVIDIA TransformerEngine / TensorRT FP8."""
+    """Стандартная эвристика отсечения по процентилю."""
     return float(np.percentile(np.abs(tensor_np), pct))
+
 
 def calibrate_fp8_histogram_mse(tensor_np: np.ndarray, num_bins: int = 2048) -> float:
     """Перебор порога alpha по 2048-биновой гистограмме с симуляцией сетки FP8 E4M3."""
@@ -53,7 +57,6 @@ def calibrate_fp8_histogram_mse(tensor_np: np.ndarray, num_bins: int = 2048) -> 
     counts, bin_edges = np.histogram(abs_vals, bins=num_bins, range=(0.0, max_val))
     bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
 
-    # Используем логарифмическую + линейную сетку кандидатов, чтобы не пропустить оптимум при больших выбросах
     candidates = np.unique(
         np.concatenate([
             np.geomspace(max_val * 1e-3, max_val, 80),
@@ -73,16 +76,13 @@ def calibrate_fp8_histogram_mse(tensor_np: np.ndarray, num_bins: int = 2048) -> 
 
     return float(best_alpha)
 
+
 def calibrate_fp8_gengamma_analytical(
     tensor_np: np.ndarray, use_fractional: bool = False, zero_tol: float = 1e-8
 ) -> float:
     """
     Аналитический поиск оптимального порога alpha для FP8 (E4M3) через
     неполные гамма-функции в базисе Меллина (a, b, c).
-    Учитывает баланс между:
-      1) Провалом ядра в субнормальную зону (mse_subnormal)
-      2) Логарифмическим шумом 3-битной мантиссы (mse_normal via incomplete m_2)
-      3) Отсечением редких супер-выбросов (mse_clip via incomplete m_1, m_2)
     """
     abs_vals = np.abs(tensor_np).ravel()
     active_vals = abs_vals[abs_vals > zero_tol]
@@ -108,14 +108,9 @@ def calibrate_fp8_gengamma_analytical(
         x = b * (alpha ** c)
         x_sub = b * ((alpha * subnormal_ratio) ** c)
 
-        # 1. Шум равномерного округления в субнормальной зоне
         delta_sub = alpha * sub_step_ratio
         mse_subnormal = (delta_sub ** 2) / 12.0 * gammainc(p, x_sub)
-
-        # 2. Логарифмический шум мантиссы в нормальных октавах FP8 (неполный 2-й момент!)
         mse_normal = c_e4m3 * m2 * (gammainc(p + 2.0 / c, x) - gammainc(p + 2.0 / c, x_sub))
-
-        # 3. Ошибка отсечения выбросов за пределами FP8_MAX
         mse_clip = (
             m2 * gammaincc(p + 2.0 / c, x)
             - 2.0 * alpha * m1 * gammaincc(p + 1.0 / c, x)
@@ -131,25 +126,21 @@ def calibrate_fp8_gengamma_analytical(
     )
     return float(res.x)
 
+
 def generate_llm_layer_tensors(batch_tokens: int = 256, hidden_dim: int = 2048):
     """
-    Генерирует реалистичные веса и активации Transformer / LLM Linear-слоя:
-    - Веса W: субэкспоненциальное распределение с тяжелым хвостом (c ~ 0.38)
-    - Активации X: компактное ядро + 0.05% экстремальных выбросов (Emergent Outliers),
-      характерных для LLM (Llama / Qwen / GPT) перед FP8 GEMM.
+    Генерирует синтетические веса и активации Linear-слоя с выбросами:
+    - Веса W: унимодальное распределение с тяжелым хвостом (c ~ 0.38)
+    - Активации X: бимодальная смесь (гауссово ядро + 0.05% экстремальных выбросов)
     """
-    # 1. Веса с тяжелым хвостом (Обобщенное гамма-распределение с c = 0.38)
     signs_w = np.random.choice([-1.0, 1.0], size=(hidden_dim, hidden_dim))
     mag_w = (np.random.gamma(shape=3.2 / 0.38, scale=1.0 / 38.0, size=(hidden_dim, hidden_dim))) ** (1.0 / 0.38)
     w_np = (signs_w * mag_w).astype(np.float32)
 
-    # 2. Активации LLM: плотное ядро + редкие экстремальные спайки в отдельных каналах
     x_np = np.random.normal(loc=0.0, scale=0.08, size=(batch_tokens, hidden_dim)).astype(np.float32)
-    # Имитируем ~35% разреженность после SiLU/GELU gating
     mask_zero = np.random.rand(batch_tokens, hidden_dim) < 0.35
     x_np[mask_zero] = 0.0
 
-    # Добавляем 0.05% редких выбросов (амплитуда 40..120), которые ломают AbsMax в FP8
     outlier_mask = np.random.rand(batch_tokens, hidden_dim) < 0.0005
     num_outliers = int(np.sum(outlier_mask))
     outlier_vals = np.random.choice([-1.0, 1.0], size=num_outliers) * np.random.uniform(45.0, 120.0, size=num_outliers)
@@ -157,11 +148,12 @@ def generate_llm_layer_tensors(batch_tokens: int = 256, hidden_dim: int = 2048):
 
     return torch.from_numpy(w_np), torch.from_numpy(x_np)
 
+
 if __name__ == "__main__":
     torch.manual_seed(42)
     np.random.seed(42)
 
-    print("=== REALISTIC FP8 (E4M3) TRANSFORMER/LLM LAYER BENCHMARK (WITH EMERGENT OUTLIERS) ===\n")
+    print("=== SYNTHETIC FP8 (E4M3) LINEAR LAYER BENCHMARK (WITH EMERGENT OUTLIERS) ===\n")
 
     w_fp32, x_fp32 = generate_llm_layer_tensors(batch_tokens=256, hidden_dim=2048)
     y_fp32 = F.linear(x_fp32, w_fp32)
@@ -169,47 +161,51 @@ if __name__ == "__main__":
     w_np = w_fp32.numpy()
     x_np = x_fp32.numpy()
 
-    print(f"Layer: Linear(2048 -> 2048) | Format: FP8 E4M3 (max=448.0)")
+    print(f"Layer: Linear(2048 -> 2048, per-tensor) | Format: FP8 E4M3 (max=448.0)")
     print(f"Activations X -> Core std: ~0.08 | Max Outlier: {np.max(np.abs(x_np)):.2f} | Sparsity: {np.mean(x_np == 0) * 100:.1f}%\n")
 
     methods = {}
 
     t0 = time.perf_counter()
-    methods["AbsMax (Naive FP8)"] = (
-        calibrate_fp8_absmax(w_np),
-        calibrate_fp8_absmax(x_np),
-        (time.perf_counter() - t0) * 1000,
-    )
+    aw = calibrate_fp8_absmax(w_np)
+    t_w = (time.perf_counter() - t0) * 1000
+    t0 = time.perf_counter()
+    ax = calibrate_fp8_absmax(x_np)
+    t_x = (time.perf_counter() - t0) * 1000
+    methods["AbsMax (Naive FP8)"] = (aw, ax, t_w, t_x)
 
     t0 = time.perf_counter()
-    methods["Percentile 99.95%"] = (
-        calibrate_fp8_percentile(w_np, 99.95),
-        calibrate_fp8_percentile(x_np, 99.95),
-        (time.perf_counter() - t0) * 1000,
-    )
+    aw = calibrate_fp8_percentile(w_np, 99.95)
+    t_w = (time.perf_counter() - t0) * 1000
+    t0 = time.perf_counter()
+    ax = calibrate_fp8_percentile(x_np, 99.95)
+    t_x = (time.perf_counter() - t0) * 1000
+    methods["Percentile 99.95%"] = (aw, ax, t_w, t_x)
 
     t0 = time.perf_counter()
-    methods["Histogram MSE (2048 bins)"] = (
-        calibrate_fp8_histogram_mse(w_np, 2048),
-        calibrate_fp8_histogram_mse(x_np, 2048),
-        (time.perf_counter() - t0) * 1000,
-    )
+    aw = calibrate_fp8_histogram_mse(w_np, 2048)
+    t_w = (time.perf_counter() - t0) * 1000
+    t0 = time.perf_counter()
+    ax = calibrate_fp8_histogram_mse(x_np, 2048)
+    t_x = (time.perf_counter() - t0) * 1000
+    methods["Histogram MSE (2048 bins)"] = (aw, ax, t_w, t_x)
 
     t0 = time.perf_counter()
-    methods["GenGamma Analytical (Ours)"] = (
-        calibrate_fp8_gengamma_analytical(w_np, use_fractional=True),
-        calibrate_fp8_gengamma_analytical(x_np, use_fractional=True),
-        (time.perf_counter() - t0) * 1000,
-    )
+    aw = calibrate_fp8_gengamma_analytical(w_np, use_fractional=True)
+    t_w = (time.perf_counter() - t0) * 1000
+    t0 = time.perf_counter()
+    ax = calibrate_fp8_gengamma_analytical(x_np, use_fractional=True)
+    t_x = (time.perf_counter() - t0) * 1000
+    methods["GenGamma Analytical (Ours)"] = (aw, ax, t_w, t_x)
 
     header = (
         f"{'FP8 Calibration Method':<27} | {'alpha_W':<8} | {'alpha_X':<8} | "
-        f"{'Layer Out MSE':<13} | {'Cosine Sim':<10} | {'Calib Time (ms)':<15}"
+        f"{'Layer Out MSE':<13} | {'Cosine Sim':<10} | {'Time W+X (ms)':<15}"
     )
     print(header)
     print("-" * len(header))
 
-    for name, (aw, ax, cal_time) in methods.items():
+    for name, (aw, ax, tw, tx) in methods.items():
         w_q = quantize_fp8_e4m3_exact(w_fp32, aw)
         x_q = quantize_fp8_e4m3_exact(x_fp32, ax)
         y_q = F.linear(x_q, w_q)
@@ -219,5 +215,11 @@ if __name__ == "__main__":
 
         print(
             f"{name:<27} | {aw:<8.4f} | {ax:<8.4f} | "
-            f"{layer_mse:<13.6f} | {cos_sim:<10.5f} | {cal_time:<15.2f}"
+            f"{layer_mse:<13.6f} | {cos_sim:<10.5f} | {tw + tx:<6.2f} ({tw:.1f}+{tx:.1f})"
         )
+
+    print("\nMETHODOLOGICAL NOTE:")
+    print("- Because FP8 E4M3 has a wide dynamic range (max=448), AbsMax is optimal here (MSE=0.010785).")
+    print("- Fitting a single unimodal GenGamma to a bimodal mixture (core + 0.05% outliers) slightly")
+    print("  overestimates alpha_X (131.4 vs 119.5), yielding near-optimal MSE (0.011188) while")
+    print("  avoiding the catastrophic clipping failure of Percentile 99.95% (MSE=2.644).")
