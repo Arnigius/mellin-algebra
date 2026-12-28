@@ -1,8 +1,10 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Arnigius/mellin-algebra/blob/main/demo_benchmark.ipynb)
 
-# Mellin Moment Algebra for AI & Signal Processing
+# Mellin Moment Algebra for AI & Statistical Signal Processing
 
 An algebraic framework based on the **Method of Multiplicative Characteristic Functions (MCF)** and the Mellin transform for exact analytical computation of arbitrary-order moments ($m_k$), tail probabilities, and probability density functions $W(x)$ for products and ratios of independent random variables.
+
+Originally developed for **statistical radio engineering** (cascaded fading channels, non-Gaussian clutter modeling, and extreme tail-risk estimation), this repository demonstrates how the same three-parameter Generalized Gamma manifold applies to **data-free / streaming neural network quantization** (INT4, FP4, FP8).
 
 ---
 
@@ -16,6 +18,10 @@ Our approach flips this workflow:
 2. **Recover the Parameters $(a, b, c)$:** Using Mellin moment algebra, those three numbers uniquely determine the three shape/scale parameters $(a, b, c)$ of the underlying distribution.
 3. **Extrapolate Any Moment $m_k$ in Closed Form:** Substituting $(a, b, c)$ and $p = k + 1$ directly into $A_k(p)$ yields an explicit analytical formula for **any** higher-order or fractional moment $m_k$ (e.g., $m_4, m_6$) without re-scanning the array or suffering from sample outlier variance.
 4. **Recover the Continuous PDF & Quantization Error in $O(1)$:** With the exact PDF curve $W(x; a, b, c)$ in hand, extreme tail probabilities, quantiles, and quantization MSE (for INT4, FP4, or FP8) reduce to evaluating standard incomplete gamma functions.
+
+> **Why two different moment sets?** While any three distinct moments yield the exact same $(a, b, c)$ on an ideal Generalized Gamma distribution, empirical data requires balancing sample variance against tail sensitivity:
+> * **Fractional low-order moments $(m_{0.5}, m_1, m_2)$** suppress outlier variance on **small sample slices** (such as per-channel weight filters).
+> * **Integer higher-order moments $(m_1, m_2, m_4)$** capture tail kurtosis ($m_4/m_2^2$) more accurately on **large tensors** (such as activations) while avoiding extra vector multiplications (`x2 = x*x`, `x4 = x2*x2`).
 
 ---
 
