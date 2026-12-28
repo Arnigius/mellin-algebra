@@ -16,7 +16,7 @@ Standard ML quantization tools treat a tensor as a raw, discrete pile of million
 Our approach flips this workflow:
 1. **Compress to 3 Moments:** In a single pass, we compute just three scalar moments (e.g., $m_{0.5}, m_1, m_2$ or $m_1, m_2, m_4$).
 2. **Recover the Parameters $(a, b, c)$:** Using Mellin moment algebra, those three numbers uniquely determine the three shape/scale parameters $(a, b, c)$ of the underlying distribution.
-3. **Extrapolate Any Moment $m_k$ in Closed Form:** Substituting $(a, b, c)$ and $p = k + 1$ directly into $A_k(p)$ yields an explicit analytical formula for **any** higher-order or fractional moment $m_k$ (e.g., $m_4, m_6$) without re-scanning the array or suffering from sample outlier variance.
+3. **Extrapolate Any Moment $m_k$ in Closed Form:** Substituting $(a, b, c)$ and $p = k + 1$ directly into $A_k(p)$ yields an explicit analytical formula for **any** higher-order or fractional moment $m_k$ (e.g., $m_6, m_8$) without re-scanning the array or suffering from sample outlier variance.
 4. **Recover the Continuous PDF & Quantization Error in $O(1)$:** With the exact PDF curve $W(x; a, b, c)$ in hand, extreme tail probabilities, quantiles, and quantization MSE (for INT4, FP4, or FP8) reduce to evaluating standard incomplete gamma functions.
 
 > **Why two different moment sets?** While any three distinct moments yield the exact same $(a, b, c)$ on an ideal Generalized Gamma distribution, empirical data requires balancing sample variance against tail sensitivity:
