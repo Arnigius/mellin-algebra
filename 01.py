@@ -9,31 +9,33 @@ sigma = 2.0
 N = 10_000
 samples = np.random.rayleigh(scale=sigma, size=N)
 
-# 2. Вычисление трёх эмпирических моментов (1-го, 2-го и 4-го)
+# 2. Вычисление трёх эмпирических моментов (m_0.5, m_1, m_2)
+m05 = np.mean(samples**0.5)
 m1 = np.mean(samples)
 m2 = np.mean(samples**2)
-m4 = np.mean(samples**4)
 
 # Логарифмы безразмерных отношений моментов (исключаем масштабный параметр b)
-r1_emp = np.log(m2 / (m1**2))
-r2_emp = np.log(m4 / (m2**2))
+r1_emp = np.log(m1 / (m05**2))
+r2_emp = np.log(m2 / (m1**2))
 
 
-# 3. Система уравнений для поиска alpha = a/c и c (в логарифмах для устойчивости)
+# 3. Система уравнений для alpha = a/c и c по моментам (0.5, 1, 2)
 def equations(vars):
     log_alpha, log_c = vars
     alpha = np.exp(log_alpha)
     c = np.exp(log_c)
 
+    # Для m_1 / m_0.5^2 (k = 0.5)
     r1_theo = (
+        gammaln(alpha + 1.0 / c)
+        + gammaln(alpha)
+        - 2.0 * gammaln(alpha + 0.5 / c)
+    )
+    # Для m_2 / m_1^2 (k = 1.0)
+    r2_theo = (
         gammaln(alpha + 2.0 / c)
         + gammaln(alpha)
         - 2.0 * gammaln(alpha + 1.0 / c)
-    )
-    r2_theo = (
-        gammaln(alpha + 4.0 / c)
-        + gammaln(alpha)
-        - 2.0 * gammaln(alpha + 2.0 / c)
     )
 
     return [r1_theo - r1_emp, r2_theo - r2_emp]
@@ -47,7 +49,7 @@ alpha_est, c_est = np.exp(sol.x)
 a_est = alpha_est * c_est
 b_est = (gamma(alpha_est + 1.0 / c_est) / (m1 * gamma(alpha_est))) ** c_est
 
-# Теоретические параметры для распределения Рэлея: W(x) = (x / sigma^2) * exp(-x^2 / (2*sigma^2))
+# Теоретические параметры для распределения Рэлея
 a_true = 2.0
 b_true = 1.0 / (2.0 * sigma**2)
 c_true = 2.0
@@ -91,13 +93,13 @@ plt.plot(
 plt.plot(
     x_grid,
     pdf_est,
-    "r--",
+    "g--",
     linewidth=2.5,
-    label=f"Восстановленная ПРВ (a={a_est:.2f}, b={b_est:.3f}, c={c_est:.2f})",
+    label=f"Восстановленная ПРВ по ($m_{{0.5}}, m_1, m_2$): a={a_est:.3f}, b={b_est:.4f}, c={c_est:.3f}",
 )
 
 plt.title(
-    "Сравнение оригинальной ПРВ Рэлея и восстановленной по 3 моментам ($m_1, m_2, m_4$)",
+    "Сравнение оригинальной ПРВ Рэлея и восстановленной по дробным моментам ($m_{0.5}, m_1, m_2$)",
     fontsize=12,
 )
 plt.xlabel("x", fontsize=11)
